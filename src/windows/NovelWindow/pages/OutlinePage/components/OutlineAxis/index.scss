@@ -475,10 +475,9 @@
     background: color-mix(in srgb, var(--zc, var(--app-accent-teal-weak)) 30%, transparent);
   }
 
+  /* 纵向 brace 同样四边闭合：旧版裁掉上下边框留开口，看起来像框被截断 */
   &.is-vt.is-brace {
-    border-top: none;
-    border-bottom: none;
-    border-radius: 14px;
+    border-radius: 6px;
   }
 
   &.is-vt.is-pill {
