@@ -7,13 +7,15 @@ import { useEffect, useMemo, useState } from "react";
 import { App, Button, Dropdown, Input, Modal, Segmented, Tooltip } from "antd";
 import {
   ArrowLeftOutlined,
-  ArrowRightOutlined,
   PlusOutlined,
   SearchOutlined,
   SortAscendingOutlined,
   ZoomInOutlined,
   ZoomOutOutlined,
 } from "@ant-design/icons";
+import SvgIcon from "@/shared/components/SvgIcon";
+import horizontalSvg from "@/assets/novel/horizontal.svg?raw";
+import verticalSvg from "@/assets/novel/vertical.svg?raw";
 import {
   useOutlineStore,
   type OutlineDir,
@@ -33,7 +35,11 @@ function relativeTime(updatedAt: number): string {
   return `${Math.floor(diff / 86_400_000)} 天前`;
 }
 
-export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () => void }) {
+export default function OutlineToolbar({
+  onBackToShelf,
+}: {
+  onBackToShelf: () => void;
+}) {
   const { message, modal } = App.useApp();
   const project = useOutlineStore((s) => s.project);
   const events = useOutlineStore((s) => s.events);
@@ -56,7 +62,10 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
   const tidy = useOutlineStore((s) => s.tidy);
   const bindWork = useOutlineStore((s) => s.bindWork);
 
-  const [projects, setProjects] = useState<OutlineProjectList>({ drafts: [], works: [] });
+  const [projects, setProjects] = useState<OutlineProjectList>({
+    drafts: [],
+    works: [],
+  });
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [bindOpen, setBindOpen] = useState(false);
   const [bindName, setBindName] = useState("");
@@ -88,10 +97,14 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
         key: draft.id,
         label: (
           <span className="ol-switcher__item">
-            <span className={`ol-switcher__name${draft.id === project?.id ? " is-current" : ""}`}>
+            <span
+              className={`ol-switcher__name${draft.id === project?.id ? " is-current" : ""}`}
+            >
               {draft.name || "未命名大纲"}
             </span>
-            <span className="ol-switcher__meta">{relativeTime(draft.updatedAt)}</span>
+            <span className="ol-switcher__meta">
+              {relativeTime(draft.updatedAt)}
+            </span>
           </span>
         ),
       })),
@@ -101,10 +114,14 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
         key: work.id,
         label: (
           <span className="ol-switcher__item">
-            <span className={`ol-switcher__name${work.id === project?.id ? " is-current" : ""}`}>
+            <span
+              className={`ol-switcher__name${work.id === project?.id ? " is-current" : ""}`}
+            >
               {work.name || "未命名大纲"}
             </span>
-            <span className="ol-switcher__meta">{relativeTime(work.updatedAt)}</span>
+            <span className="ol-switcher__meta">
+              {relativeTime(work.updatedAt)}
+            </span>
           </span>
         ),
       })),
@@ -128,7 +145,9 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
                   {
                     key: "__trash__",
                     label: (
-                      <span className="ol-switcher__danger">✕ 移入回收站（30 天可恢复）</span>
+                      <span className="ol-switcher__danger">
+                        ✕ 移入回收站（30 天可恢复）
+                      </span>
                     ),
                   },
                 ]
@@ -160,7 +179,9 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
         });
         return;
       }
-      const target = [...projects.drafts, ...projects.works].find((item) => item.id === key);
+      const target = [...projects.drafts, ...projects.works].find(
+        (item) => item.id === key,
+      );
       if (target) void openDraft(target.id);
     },
   };
@@ -181,7 +202,11 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
         onOpenChange={setSwitcherOpen}
         classNames={{ root: "ol-switcher-popup" }}
       >
-        <Button className="ol-toolbar__switcher" type="text" aria-label="切换大纲">
+        <Button
+          className="ol-toolbar__switcher"
+          type="text"
+          aria-label="切换大纲"
+        >
           <span className="ol-toolbar__title">{projectName}</span>
           {isDraft && <span className="ol-toolbar__badge">草稿</span>}
           <span className="ol-toolbar__meta">{stats}</span>
@@ -213,11 +238,26 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
       />
       {mode === "axis" && (
         <Segmented
+          className="ol-toolbar__layout"
           value={dir}
           onChange={(value) => setDir(value as OutlineDir)}
           options={[
-            { label: <ArrowRightOutlined />, value: "h" },
-            { label: <SortAscendingOutlined rotate={90} />, value: "v" },
+            {
+              label: (
+                <span title="横向排布">
+                  <SvgIcon svg={horizontalSvg} />
+                </span>
+              ),
+              value: "h",
+            },
+            {
+              label: (
+                <span title="纵向排布">
+                  <SvgIcon svg={verticalSvg} />
+                </span>
+              ),
+              value: "v",
+            },
           ]}
         />
       )}
@@ -225,18 +265,24 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
         <>
           <Tooltip title="Ctrl + 滚轮也可以缩放画布">
             <Button
+              className="ol-toolbar__zoom-control"
               icon={<ZoomOutOutlined />}
               onClick={() => setZoom(zoom - 0.1)}
               aria-label="缩小画布"
             />
           </Tooltip>
           <Tooltip title="点击重置为 100%">
-            <Button onClick={() => setZoom(1)} aria-label="重置缩放">
+            <Button
+              className="ol-toolbar__zoom-reset"
+              onClick={() => setZoom(1)}
+              aria-label="重置缩放"
+            >
               {Math.round(zoom * 100)}%
             </Button>
           </Tooltip>
           <Tooltip title="Ctrl + 滚轮也可以缩放画布">
             <Button
+              className="ol-toolbar__zoom-control"
               icon={<ZoomInOutlined />}
               onClick={() => setZoom(zoom + 0.1)}
               aria-label="放大画布"
@@ -257,7 +303,11 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
       <Button icon={<SortAscendingOutlined />} onClick={tidy}>
         一键整理
       </Button>
-      <Button type="primary" icon={<PlusOutlined />} onClick={() => void addEvent(null)}>
+      <Button
+        type="primary"
+        icon={<PlusOutlined />}
+        onClick={() => void addEvent(null)}
+      >
         新事件
       </Button>
 
@@ -279,7 +329,9 @@ export default function OutlineToolbar({ onBackToShelf }: { onBackToShelf: () =>
           if (ok) {
             // 大纲未命名 → 书名自动同步成大纲名（双向同步的另一半）
             if (wasUnnamed && project) {
-              await useOutlineStore.getState().renameProjectOf(project.id, name);
+              await useOutlineStore
+                .getState()
+                .renameProjectOf(project.id, name);
             }
             setBindOpen(false);
             setBindName("");

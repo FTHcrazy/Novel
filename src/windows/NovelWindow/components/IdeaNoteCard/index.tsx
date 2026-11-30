@@ -111,7 +111,7 @@ export default function IdeaNoteCard({
 
       {!editing && (
         <div className="bs-idea__actions">
-          <Tooltip title={note.pinned ? "取消置顶" : "置顶"}>
+          <Tooltip placement="bottom" title={note.pinned ? "取消置顶" : "置顶"}>
             <Button
               className={`bs-idea__action${note.pinned ? " is-on" : ""}`}
               onClick={onTogglePin}
@@ -121,7 +121,7 @@ export default function IdeaNoteCard({
             </Button>
           </Tooltip>
 
-          <Tooltip title="编辑">
+          <Tooltip placement="bottom" title="编辑">
             <Button
               className="bs-idea__action"
               onClick={startEdit}
@@ -132,7 +132,7 @@ export default function IdeaNoteCard({
           </Tooltip>
 
           {onPromote && !note.foreshadowId && (
-            <Tooltip title="转为伏笔">
+            <Tooltip placement="bottom" title="转为伏笔">
               <Button
                 className="bs-idea__action"
                 onClick={onPromote}
@@ -156,9 +156,8 @@ export default function IdeaNoteCard({
               }}
             >
               <Tooltip
-                title={
-                  workOptions.length === 0 ? "先创建作品再归属" : "归属到"
-                }
+                placement="bottom"
+                title={workOptions.length === 0 ? "先创建作品再归属" : "归属到"}
               >
                 <Button className="bs-idea__action" aria-label="归属到">
                   <FolderAddOutlined />
@@ -166,7 +165,7 @@ export default function IdeaNoteCard({
               </Tooltip>
             </Dropdown>
           ) : (
-            <Tooltip title="退回灵感池">
+            <Tooltip placement="bottom" title="退回灵感池">
               <Button
                 className="bs-idea__action"
                 onClick={() => onMoveTo("")}
@@ -187,7 +186,7 @@ export default function IdeaNoteCard({
             cancelText="取消"
             onConfirm={onRemove}
           >
-            <Tooltip title="删除">
+            <Tooltip placement="bottom" title="删除">
               <Button className="bs-idea__action" aria-label="删除">
                 <DeleteOutlined />
               </Button>

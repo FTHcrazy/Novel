@@ -4,6 +4,14 @@
 > 主文件超过 800 行时按 AGENTS.md §8.6 分流到 `changeLogHistory/`。
 > 条目只记「新增 / 修改 / 删除」，单行写功能，规范见 AGENTS.md §8.6。
 
+## [1.0.8] - 2026-11-30
+
+### 修改
+
+- 大纲工具栏小窗自适应：统计文案（≤1280px）、缩放百分比重置钮（≤920px）、分隔线（≤860px）渐进收纳，切换器标题分级截断（1120/1000/860px 三档），搜索框随视口收缩（clamp 120–208px、下限 96px），极窄窗口横向滚动兜底不压碎按钮。
+- 大纲方向切换图标替换：横向/纵向从通用箭头换为项目内置的 horizontal/vertical 双向箭头图标（hover 提示「横向排布 / 纵向排布」）。
+- SVG 资产瘦身：assets/novel 全部 10 个图标剥离 iconfont 导出的无用属性与声明（XML 声明、DOCTYPE、t/p-id/class/version/width/height/xlink 声明），只留 viewBox + xmlns + 描边填充属性，尺寸统一交由 .svgicon 的 1em 约定。
+
 ## [1.0.7] - 2026-11-30
 
 ### 修改

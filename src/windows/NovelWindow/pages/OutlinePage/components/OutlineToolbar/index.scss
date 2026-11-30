@@ -75,19 +75,77 @@
     margin: 0 2px;
   }
 
+  &__layout {
+    .ant-segmented-item-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+
+      >span {
+        display: flex;
+        align-items: center;
+        font-size: 16px;
+      }
+    }
+  }
+
   &__spacer {
     flex: 1;
   }
 
   &__search {
-    width: 208px;
-    flex: 0 0 auto;
+    /* 小窗随视口收缩（下限 96px 保住前缀图标 + allowClear） */
+    width: clamp(120px, 18vw, 208px);
+    flex: 0 1 auto;
+    min-width: 96px;
   }
 
   &__bindtip {
     margin: 8px 0 0;
     font-size: 12px;
     color: var(--app-text-muted);
+  }
+
+  &__zoom-control {
+    min-width: 32px;
+  }
+
+  /* 极窄窗口兜底：宁可横向滚动也不压碎按钮 */
+  overflow-x: auto;
+}
+
+/* 小窗渐进收纳：统计文案 → 标题宽度 → 缩放百分比（视口宽 = 窗口宽） */
+@media (max-width: 1280px) {
+  .ol-toolbar__meta {
+    display: none;
+  }
+}
+
+@media (max-width: 1120px) {
+  .ol-toolbar__title {
+    max-width: 160px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .ol-toolbar__title {
+    max-width: 120px;
+  }
+}
+
+@media (max-width: 920px) {
+  .ol-toolbar__zoom-reset {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .ol-toolbar__sep {
+    display: none;
+  }
+
+  .ol-toolbar__title {
+    max-width: 96px;
   }
 }
 
