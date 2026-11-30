@@ -5,7 +5,7 @@
  * + 右侧栏；「大纲」模式整画布切换为多列网格列表（同源数据）。
  * 草稿态：标题旁「草稿」徽章 +「由此创建作品」；作品态共用同一画布。
  *
- * 键盘（§14）：N 新建 / Delete 删除选中 / Ctrl+Z 撤销 / H·V 切方向 /
+ * 键盘（§14）：N 新建 / Delete 删除选中 / Ctrl+Z 撤销 /
  * Ctrl+Shift+L 一键整理 / Esc 取消拖拽与待选态。输入框聚焦时不响应。
  */
 import { useEffect, useRef, useState } from "react";
@@ -39,7 +39,6 @@ export default function OutlinePage({
   const undo = useOutlineStore((s) => s.undo);
   const tidy = useOutlineStore((s) => s.tidy);
   const addEvent = useOutlineStore((s) => s.addEvent);
-  const setDir = useOutlineStore((s) => s.setDir);
   const finishDrag = useOutlineStore((s) => s.finishDrag);
   const armZone = useOutlineStore((s) => s.armZone);
   const zoneArm = useOutlineStore((s) => s.zoneArm);
@@ -191,10 +190,8 @@ export default function OutlinePage({
         void addEvent(null);
         return;
       }
-      if ((event.key === "h" || event.key === "v") && !mod) {
-        setDir(event.key === "h" ? "h" : "v");
-        return;
-      }
+      // 不设切方向快捷键（曾用裸按 H/V，中文输入残留击键会让画布突然翻转）：
+      // 方向切换只走工具栏 Segmented
       if (event.key === "Delete" && selEventId) {
         event.preventDefault();
         modal.confirm({
@@ -214,7 +211,6 @@ export default function OutlinePage({
     undo,
     tidy,
     addEvent,
-    setDir,
     selEventId,
     deleteEvent,
     finishDrag,

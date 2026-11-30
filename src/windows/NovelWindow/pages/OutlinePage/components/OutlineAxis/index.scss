@@ -58,6 +58,48 @@
   }
 }
 
+/* ── 槽位刻度尺（横向：时间带正下方；纵向：rail 右缘）──
+   只画刻度线不写数字：每格 6px、逢五 10px，pointer-events none 不挡任何交互 */
+.ol-ruler {
+  position: absolute;
+  top: 44px; // STRIP_H（时间线带高）
+  height: 12px;
+  pointer-events: none;
+}
+
+.ol-ruler__tick,
+.ol-vrail__tick {
+  position: absolute;
+  width: 1px;
+  height: 6px;
+  background: color-mix(in srgb, var(--app-text-strong) 22%, transparent);
+
+  &.is-major {
+    height: 10px;
+    background: color-mix(in srgb, var(--app-text-strong) 36%, transparent);
+  }
+}
+
+.ol-vrail__ruler {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  pointer-events: none;
+
+  .ol-vrail__tick {
+    left: 6px;
+    width: 6px;
+    height: 1px;
+
+    &.is-major {
+      width: 10px;
+      height: 1px;
+    }
+  }
+}
+
 /* ── 时间线带（横向）：一条带箭头收尾的缎带 ── */
 .ol-strip__head {
   position: absolute;
@@ -476,6 +518,20 @@
 
   &.is-filled &__frame path {
     fill: color-mix(in srgb, var(--zc, var(--app-accent-teal-weak)) 30%, transparent);
+  }
+
+  /* hover 加宽透明描边：接收悬停（视觉线只有 1px，命中区 10px）。
+     提高特异性压掉 __frame path 的 1px 虚线描边 */
+  &__frame path.ol-band__hit {
+    stroke: transparent;
+    stroke-width: 10;
+    pointer-events: stroke;
+    cursor: default;
+  }
+
+  /* hover 态：视觉线加粗 + 填充加深，成员卡（.ol-ev.is-zh）联动同色环 */
+  &.is-hot &__frame path:not(&__hit) {
+    stroke-width: 2;
   }
 
   /* 纵向标签：默认挂框右缘外侧；右侧放不下时（is-inner）改挂框顶上方 */

@@ -483,6 +483,16 @@ export default function OutlineAxis() {
 
   /** 卡片实测高度（首帧用兜底值，挂载后按真实 DOM 校正） */
   const [cardH, setCardH] = useState(CARD_H_FALLBACK);
+  /** hover 中的区域：成员卡统一打同色描边环（成员关系用「卡的反向反馈」表达，
+      不再只靠框的精细几何） */
+  const [hotZone, setHotZone] = useState<string | null>(null);
+  /** 一键整理闪光：store 自持 2s 定时熄灭（tidyFlash 置 null），组件只读
+      当前值——切视图重挂载不会重新起播一轮闪光 */
+  const tidyFlash = useOutlineStore((s) => s.tidyFlash);
+  const flashIds = useMemo(
+    () => new Set(tidyFlash?.ids ?? []),
+    [tidyFlash],
+  );
 
   /**
    * 量一次真实卡高：`.ol-ev` 的 min-height 150 只是下限，标题行 / 时间行的
@@ -715,6 +725,19 @@ export default function OutlineAxis() {
     }
     return map;
   }, [layout, dir, laneBands, fallbackBand, cardH, rowPitch, colBands]);
+
+  /** 事件 → 所在区域 id 列表（区域 hover 时给成员卡打同色描边环） */
+  const zonesByEvent = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const zone of zones) {
+      for (const member of zoneMembers(zone)) {
+        const list = map.get(member.id);
+        if (list) list.push(zone.id);
+        else map.set(member.id, [zone.id]);
+      }
+    }
+    return map;
+  }, [zones, events, layout]);
 
   /* ── 拖拽：window 级 pointer 跟随 ──
      旧实现把监听挂在 .ol-axis 上、且用「画布相对坐标」定位 fixed 的 ghost：
@@ -954,6 +977,13 @@ export default function OutlineAxis() {
     const dimmed = searchHits !== null && !searchHits.has(event.id);
     const laneChain = event.laneId ? (chainMap.get(event.laneId) ?? []) : [];
     const posinset = laneChain.findIndex((item) => item.id === event.id) + 1;
+    // 区域 hover：本卡属于 hover 中的区域 → 打同色描边环
+    const hotColor = (() => {
+      if (!hotZone) return undefined;
+      if (!zonesByEvent.get(event.id)?.includes(hotZone)) return undefined;
+      const zone = zones.find((item) => item.id === hotZone);
+      return zone ? zoneColor(zone) : undefined;
+    })();
     return (
       <div
         key={event.id}
@@ -989,6 +1019,8 @@ export default function OutlineAxis() {
           chapterCount={chapterRefs[event.id] ?? 0}
           zoneArmTarget={zoneArm === event.id}
           dimmed={dimmed}
+          hotZoneColor={hotColor}
+          flashed={flashIds.has(event.id)}
           floatingCastIds={own
             .filter((cast) => cast.cardX !== null && cast.cardY !== null)
             .map((cast) => cast.entityId)}
@@ -1223,6 +1255,16 @@ export default function OutlineAxis() {
   const renderEraRail = (railHeight: number): React.ReactNode => (
     <div className="ol-vrail" style={{ minHeight: railHeight }}>
       <div className="ol-vrail__head">时间线 · {compacted.length} 段</div>
+      {/* 槽位刻度尺（rail 右缘）：只画刻度线不写数字，与横向同构 */}
+      <div className="ol-vrail__ruler" aria-hidden="true">
+        {Array.from({ length: slotCount + 1 }, (_, i) => (
+          <span
+            key={i}
+            className={`ol-vrail__tick${i % 5 === 0 ? " is-major" : ""}`}
+            style={{ top: V_SLOTS_TOP + i * rowPitch }}
+          />
+        ))}
+      </div>
       {compacted.map((era) => {
         const isPh = era.id === PLACEHOLDER_ERA_ID;
         const { from, to } = eraRangeOf(era);
@@ -1334,6 +1376,10 @@ export default function OutlineAxis() {
     const labelProps = {
       className: `ol-band__label${editing ? " is-editing" : ""}`,
       onDoubleClick: () => setEditingZone(zone.id),
+      // 标签也接入 hover 高亮（框线悬停区小，标签是最稳的悬停目标）
+      onPointerEnter: () => setHotZone(zone.id),
+      onPointerLeave: () =>
+        setHotZone((cur) => (cur === zone.id ? null : cur)),
       // 设计稿：区域标签右键＝样式浮层（形状 / 线条 / 填充 / 颜色 / 删除）
       onContextMenu: (e: React.MouseEvent<HTMLSpanElement>) => {
         e.preventDefault();
@@ -1484,7 +1530,7 @@ export default function OutlineAxis() {
     return (
       <div
         key={zone.id}
-        className={`ol-band${dir === "v" ? " is-vt" : ""} ${shape}`}
+        className={`ol-band${dir === "v" ? " is-vt" : ""} ${shape}${hotZone === zone.id ? " is-hot" : ""}`}
         style={
           {
             left: bx0,
@@ -1497,6 +1543,17 @@ export default function OutlineAxis() {
       >
         <svg className="ol-band__frame" aria-hidden="true">
           <path d={pathD} fillRule="evenodd" />
+          {/* 命中辅助：加宽的透明描边接收 hover（1px 虚线悬停精度太差），
+              成员卡联动打同色描边环 */}
+          <path
+            d={pathD}
+            className="ol-band__hit"
+            fillRule="evenodd"
+            onPointerEnter={() => setHotZone(zone.id)}
+            onPointerLeave={() =>
+              setHotZone((cur) => (cur === zone.id ? null : cur))
+            }
+          />
         </svg>
         <span
           {...labelProps}
@@ -1732,6 +1789,21 @@ export default function OutlineAxis() {
             时间线 · {compacted.length} 段
           </div>
           {renderEraStrip()}
+          {/* 槽位刻度尺：只画刻度线不写数字（每格 6px、逢五 10px），给
+              「故意空一格」「数着对位」一个可参照的韵律 */}
+          <div
+            className="ol-ruler"
+            style={{ left: GUTTER, width: slotCount * STEP }}
+            aria-hidden="true"
+          >
+            {Array.from({ length: slotCount + 1 }, (_, i) => (
+              <span
+                key={i}
+                className={`ol-ruler__tick${i % 5 === 0 ? " is-major" : ""}`}
+                style={{ left: i * STEP }}
+              />
+            ))}
+          </div>
           {sortedLanes.map((lane, laneIdx) => {
             const band = laneBands[laneIdx] ?? fallbackBand;
             return (

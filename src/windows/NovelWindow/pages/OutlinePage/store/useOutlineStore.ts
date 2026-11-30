@@ -232,6 +232,8 @@ interface OutlineState {
 
   // ── 整理 / 撤销 / 拖拽 ──
   tidy: () => void;
+  /** 最近一次整理净移动的事件 id（store 自持 2s 后置 null 熄灭画布闪光） */
+  readonly tidyFlash: { ids: string[]; token: number } | null;
   undo: () => void;
   pushUndo: () => void;
   /** Enter：请求右栏聚焦选中事件的正文 */
@@ -367,6 +369,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
   undoStack: [],
   bodyFocusToken: 0,
   zoom: 1,
+  tidyFlash: null,
 
   load: async (projectId) => {
     const seq = ++outlineLoadSeq;
@@ -1211,6 +1214,14 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
         : { ...cast, cardX: null, cardY: null },
     );
     set({ events, zones, eras: ensurePlaceholderEra(eras), casts });
+    // 闪光反馈：净移动的卡（拆堆叠绕一圈回原位的零移动不闪）。
+    // 熄灭由 store 自持定时器负责——组件不本地追 token，否则切换
+    // 大纲/时间轴视图重挂载时会重新起播一轮闪光
+    const flashToken = (get().tidyFlash?.token ?? 0) + 1;
+    set({ tidyFlash: { ids: [...result.moves.keys()], token: flashToken } });
+    window.setTimeout(() => {
+      if (get().tidyFlash?.token === flashToken) set({ tidyFlash: null });
+    }, 2000);
     void commit(
       bulkSaveOutline(state.project.id, {
         lanes: state.lanes,
@@ -1221,7 +1232,9 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
         eras,
       }),
     );
-    void fb().message.success("已整理：堆叠已展开、全线空白的时间格已收拢（各线相对对位保留），区域与时间线自动跟随，浮卡已收回");
+    void fb().message.success(
+      `已整理：${result.moves.size} 张卡移动到位，区域与时间段自动跟随${hasFloats ? "，浮卡已收回" : ""}`,
+    );
   },
 
   pushUndo: () => {

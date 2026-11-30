@@ -57,6 +57,31 @@
       0 0 0 3px var(--app-primary-weak),
       var(--app-shadow-card);
   }
+
+  /* 所属区域 hover 中：区域色描边环（--zc 由父层传入），成员关系反向可见 */
+  &.is-zh {
+    border-color: var(--zc, var(--app-primary));
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--zc, var(--app-primary)) 22%, transparent),
+      var(--app-shadow-card);
+  }
+
+  /* 一键整理后净移动：主色脉冲两次（1s × 2 = 2s，与画布 flashToken 熄灭对齐） */
+  &.is-flash {
+    animation: ol-ev-flash 1s var(--app-ease-standard) 2;
+  }
+}
+
+@keyframes ol-ev-flash {
+  0%,
+  100% {
+    box-shadow: var(--app-shadow-ambient);
+  }
+  40% {
+    box-shadow:
+      0 0 0 3px var(--app-primary-weak),
+      0 0 18px color-mix(in srgb, var(--app-primary) 35%, transparent);
+  }
 }
 
 .ol-ev__top {

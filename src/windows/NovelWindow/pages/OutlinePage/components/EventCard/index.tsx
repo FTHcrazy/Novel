@@ -4,7 +4,7 @@
  * + 常驻占位的 ✕（hover 浮现，行宽零位移）+「＋」加出场钮（Popover 选实体）。
  * 拖拽与点击都由父容器接手（onPointerDown / onClick 透传）。
  */
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { PlusOutlined } from "@ant-design/icons";
 import type { OutlineCastDTO, OutlineEntityDTO, OutlineEventDTO } from "@/shared/types/electron";
 import { foldChips } from "@/shared/novel/outline";
@@ -30,6 +30,8 @@ export default function EventCard({
   draggingEntityId,
   castDropTarget,
   dimmed,
+  hotZoneColor,
+  flashed,
   setsize,
   posinset,
   floatingCastIds,
@@ -56,6 +58,10 @@ export default function EventCard({
   castDropTarget?: boolean;
   /** 搜索未命中（只压暗不隐藏，§8.9） */
   dimmed?: boolean;
+  /** 所属区域 hover 中：用区域色打描边环（成员关系的反向反馈） */
+  hotZoneColor?: string;
+  /** 一键整理后净移动过：主色脉冲闪光 2s */
+  flashed?: boolean;
   /** 同线事件总数 / 当前位次（无障碍：aria-setsize / posinset） */
   setsize?: number;
   posinset?: number;
@@ -102,9 +108,16 @@ export default function EventCard({
         dim ? "is-dim" : "",
         zoneArmTarget ? "is-arm" : "",
         castDropTarget ? "is-castdrop" : "",
+        hotZoneColor ? "is-zh" : "",
+        flashed ? "is-flash" : "",
       ]
         .filter(Boolean)
         .join(" ")}
+      style={
+        hotZoneColor
+          ? ({ "--zc": hotZoneColor } as CSSProperties)
+          : undefined
+      }
       onPointerDown={onPointerDown}
       onClick={onClick}
       data-event-id={event.id}
@@ -117,7 +130,9 @@ export default function EventCard({
     >
       <div className="ol-ev__top">
         <span className="ol-ev__idx">{chainNumber}</span>
-        <span className="ol-ev__t">{event.title || "未命名事件"}</span>
+        <span className="ol-ev__t" title={event.title || "未命名事件"}>
+          {event.title || "未命名事件"}
+        </span>
       </div>
       <div className={`ol-ev__d${event.body ? "" : " is-empty"}`}>
         {event.body || "还没有摘要…"}
