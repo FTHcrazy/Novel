@@ -1185,7 +1185,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
       result.eraRemaps.size === 0 &&
       !hasFloats
     ) {
-      void fb().message.success("已整理：各线事件都在连续时间格上，画布上没有浮卡");
+      void fb().message.success("已整理：没有可收拢的空白时间格，画布上也没有浮卡");
       return;
     }
     // 快照必须在任何状态变更之前拍
@@ -1221,7 +1221,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
         eras,
       }),
     );
-    void fb().message.success("已整理：堆叠展开成连续时间格，区域与时间线自动跟随，浮卡已收回");
+    void fb().message.success("已整理：堆叠已展开、全线空白的时间格已收拢（各线相对对位保留），区域与时间线自动跟随，浮卡已收回");
   },
 
   pushUndo: () => {

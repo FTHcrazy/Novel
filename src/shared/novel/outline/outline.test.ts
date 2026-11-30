@@ -161,6 +161,74 @@ describe("tidy：一键整理 = 时间线压缩（FR-24）", () => {
     // base = 5：a 不动，堆叠的 b 展开到 6
     expect(result.moves.get("b")).toBe(6);
   });
+
+  it("多线交错保持：主线 / 副线相对错位不因整理打乱（v10 全局列压缩）", () => {
+    // 主线 0、5；副线 2、7 → 全局占用列 {0,2,5,7} 压成 {0,1,2,3}，
+    // 交错次序 main-sub-main-sub 原样保留（旧逐线压平会把副线整条拽到主线后面）
+    const events = [
+      ev("a", "main", 0),
+      ev("c", "main", 5),
+      ev("s1", "sub", 2),
+      ev("s2", "sub", 7),
+    ];
+    const result = tidyTimeline(events, ["main", "sub"], [], []);
+    expect(result.moves.get("s1")).toBe(1);
+    expect(result.moves.get("c")).toBe(2);
+    expect(result.moves.get("s2")).toBe(3);
+    expect(result.moves.has("a")).toBe(false);
+    const after = applySlotMoves(events, result.moves);
+    expect(chainOf(after, "main").map((event) => event.id)).toEqual(["a", "c"]);
+    expect(chainOf(after, "sub").map((event) => event.id)).toEqual(["s1", "s2"]);
+  });
+
+  it("副线刻意留的空档被任何线的事件占住时保留（不被压掉）", () => {
+    // 主线 0、1 都有事件；副线 s1@0、刻意空一格 s2@2——
+    // 旧逐线压平会把 s2 拽到 1 与主线 b 撞格；现在列 1 被主线占住 → 原样保留
+    const events = [
+      ev("a", "main", 0),
+      ev("b", "main", 1),
+      ev("s1", "sub", 0),
+      ev("s2", "sub", 2),
+    ];
+    const result = tidyTimeline(events, ["main", "sub"], [], []);
+    expect(result.moves.size).toBe(0);
+  });
+
+  it("堆叠展开向全画布插入新列：相邻线后续事件整体右移（不吞并别线格）", () => {
+    // 主线 1..4；副线在 1 两卡堆叠、2 刻意留空、3 是下一事件——
+    // 旧逐线压平把堆叠第二卡塞进主线 2 的格位；现在拆堆叠插入新列，
+    // 主线 2、3、4 与副线 3 整体右移一格（对位保留、空档不被吃）
+    const events = [
+      ev("a", "main", 1),
+      ev("b", "main", 2),
+      ev("c", "main", 3),
+      ev("d", "main", 4),
+      ev("s1", "sub", 1),
+      ev("s2", "sub", 1, 1),
+      ev("s3", "sub", 3),
+    ];
+    const result = tidyTimeline(events, ["main", "sub"], [], []);
+    expect(result.moves.get("s2")).toBe(2);
+    expect(result.moves.get("b")).toBe(3);
+    expect(result.moves.get("s3")).toBe(4);
+    expect(result.moves.get("c")).toBe(4);
+    expect(result.moves.get("d")).toBe(5);
+    expect(result.moves.has("a")).toBe(false);
+    expect(result.moves.has("s1")).toBe(false);
+    expect(result.moves.has("s2")).toBe(true);
+  });
+
+  it("多线整理幂等：应用 moves 后第二次零移动", () => {
+    const events = [
+      ev("a", "main", 0),
+      ev("c", "main", 5),
+      ev("s1", "sub", 2),
+      ev("s2", "sub", 7),
+    ];
+    const first = tidyTimeline(events, ["main", "sub"], [], []);
+    const after = applySlotMoves(events, first.moves);
+    expect(tidyIsNoop(tidyTimeline(after, ["main", "sub"], [], []))).toBe(true);
+  });
 });
 
 describe("eras：时代带自适应（FR-15）", () => {
