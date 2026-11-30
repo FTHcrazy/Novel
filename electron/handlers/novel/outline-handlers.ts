@@ -102,6 +102,7 @@ interface OutlineZoneRow {
   filled: number;
   from_slot: number;
   to_slot: number;
+  member_ids: string | null;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -179,6 +180,8 @@ export interface OutlineZoneDTO {
   filled: boolean;
   fromSlot: number;
   toSlot: number;
+  /** 显式成员事件 id：非空时渲染按成员收包（同槽堆叠多卡只包选中几张） */
+  memberIds: string[];
   sort: number;
 }
 
@@ -255,6 +258,8 @@ interface ZoneInput {
   filled?: boolean;
   fromSlot: number;
   toSlot: number;
+  /** 显式成员事件 id：非空时渲染按成员收包（同槽堆叠多卡只包选中几张） */
+  memberIds?: string[];
   sort?: number;
 }
 
@@ -338,6 +343,28 @@ const mapCast = (row: OutlineCastRow): OutlineCastDTO => ({
   cardY: row.card_y,
 });
 
+/** 成员 id 列表落库口径：字符串数组 JSON，去重、限量、单条限长 */
+const clampMemberIds = (value: unknown): string => {
+  if (!Array.isArray(value)) return "[]";
+  const ids = value
+    .filter((id): id is string => typeof id === "string" && id.length > 0)
+    .slice(0, 200)
+    .map((id) => id.slice(0, 64));
+  return JSON.stringify([...new Set(ids)]);
+};
+
+/** 读库反向：坏数据一律归空数组（渲染退回槽号区间收包） */
+const parseMemberIds = (value: string | null): string[] => {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === "string");
+  } catch {
+    return [];
+  }
+};
+
 const mapZone = (row: OutlineZoneRow): OutlineZoneDTO => ({
   id: row.id,
   laneId: row.lane_id,
@@ -349,6 +376,7 @@ const mapZone = (row: OutlineZoneRow): OutlineZoneDTO => ({
   filled: row.filled === 1,
   fromSlot: row.from_slot,
   toSlot: row.to_slot,
+  memberIds: parseMemberIds(row.member_ids),
   sort: row.sort,
 });
 
@@ -893,7 +921,7 @@ export function registerOutlineHandlers(): void {
     if (existing) {
       dbRun(
         `UPDATE novel_outline_zones
-            SET lane_id = ?, name = ?, note = ?, color_slot = ?, shape = ?, solid = ?, filled = ?, from_slot = ?, to_slot = ?, sort = ?, updated_at = ?
+            SET lane_id = ?, name = ?, note = ?, color_slot = ?, shape = ?, solid = ?, filled = ?, from_slot = ?, to_slot = ?, member_ids = ?, sort = ?, updated_at = ?
           WHERE id = ?`,
         [
           zone.laneId,
@@ -905,6 +933,7 @@ export function registerOutlineHandlers(): void {
           zone.filled ? 1 : 0,
           from,
           to,
+          clampMemberIds(zone.memberIds),
           clampInt(zone.sort, 0),
           now,
           zone.id,
@@ -916,8 +945,8 @@ export function registerOutlineHandlers(): void {
     if (!getProjectRow(projectId)) return false;
     dbRun(
       `INSERT INTO novel_outline_zones
-        (id, project_id, lane_id, name, note, color_slot, shape, solid, filled, from_slot, to_slot, sort, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, project_id, lane_id, name, note, color_slot, shape, solid, filled, from_slot, to_slot, member_ids, sort, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         zone.id,
         projectId,
@@ -930,6 +959,7 @@ export function registerOutlineHandlers(): void {
         zone.filled ? 1 : 0,
         from,
         to,
+        clampMemberIds(zone.memberIds),
         clampInt(zone.sort, 0),
         now,
         now,

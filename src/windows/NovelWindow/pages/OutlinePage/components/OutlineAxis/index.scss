@@ -446,42 +446,45 @@
 /* ── 区域（zone）：虚线括号 + 顶部标签页 ── */
 .ol-band {
   position: absolute;
-  border-radius: 10px;
   pointer-events: none;
   /* 不带 z-index（设计稿 v6.9）：非 auto 的 z-index 会创建层叠上下文，
      把标签的 z7 困在 0 层里、整层被卡片 z3 压住——框体本就该在卡片之下，
      所以靠 DOM 顺序（zones 先于 cards 渲染）而不是 z-index 表达。 */
 
-  &.is-brace {
-    border: 1px dashed var(--zc, var(--app-accent-teal));
-    border-radius: 14px;
+  /* 凹形轮廓（zone-shape.ts 并集外环）：border 体系画不了 L 形，改 SVG 描边。
+     线型随形状变体：brace/box 虚线、pill 虚线、is-solid 转实。 */
+  &__frame {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+
+    path {
+      fill: none;
+      stroke: var(--zc, var(--app-accent-teal));
+      stroke-width: 1;
+      stroke-dasharray: 5 4;
+    }
   }
 
-  &.is-box {
-    border: 1px dashed var(--zc, var(--app-accent-teal));
-    border-radius: 12px;
+  &.is-solid &__frame path {
+    stroke-dasharray: none;
   }
 
-  &.is-pill {
-    border: 1px dashed var(--zc, var(--app-accent-teal));
-    border-radius: 999px;
+  &.is-filled &__frame path {
+    fill: color-mix(in srgb, var(--zc, var(--app-accent-teal-weak)) 30%, transparent);
   }
 
-  &.is-solid {
-    border-style: solid;
-  }
-
-  &.is-filled {
-    background: color-mix(in srgb, var(--zc, var(--app-accent-teal-weak)) 30%, transparent);
-  }
-
-  /* 纵向 brace 同样四边闭合：旧版裁掉上下边框留开口，看起来像框被截断 */
-  &.is-vt.is-brace {
-    border-radius: 6px;
-  }
-
-  &.is-vt.is-pill {
-    border-radius: 36px;
+  /* 纵向标签：默认挂框右缘外侧；右侧放不下时（is-inner）改挂框顶上方 */
+  &.is-vt &__label.is-inner {
+    left: 8px;
+    top: -6px;
+    max-width: 240px;
+    border: 1px solid color-mix(in srgb, var(--zc) 55%, transparent);
+    border-radius: 5px;
   }
 
   &__label {
@@ -511,7 +514,7 @@
 
   &.is-vt &__label {
     bottom: auto;
-    top: -1px;
+    top: 6px;
     left: calc(100% + 1px);
     max-width: 196px;
     border: 1px solid color-mix(in srgb, var(--zc) 55%, transparent);

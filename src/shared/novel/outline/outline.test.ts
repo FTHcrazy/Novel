@@ -20,7 +20,9 @@ import {
   EV_W,
   ROW_BOTTOM,
   ROW_TOP,
+  ROW_H,
   STACK_GAP,
+  buildColBands,
   buildLaneBands,
   hitHorizontal,
   hitVertical,
@@ -29,6 +31,9 @@ import {
   rectEdgePoint,
   stackCardTop,
   STEP,
+  V_COL_W,
+  V_COL_GAP,
+  V_GUTTER,
   V_HIT_W,
 } from "./hit";
 import { estimateChipWidth, foldChips, matchEvent, matchLabel } from "./chips";
@@ -242,6 +247,39 @@ describe("hit：命中走廊与高亮同源（FR-03）", () => {
     // 超出泳道范围 → null
     expect(hitVertical(colW * 2 + 10, 200, lanes, 40)).toBeNull();
     expect(V_HIT_W).toBe(300);
+  });
+
+  it("纵向列带：列宽随堆叠深度自适应撑开（同横向行高展开，第三张卡不再溢出）", () => {
+    const cols = buildColBands([1, 3, 1]);
+    expect(cols[0]).toEqual({ left: V_GUTTER, width: V_COL_W });
+    // 3 卡堆叠 = 3*208 + 2*8 = 640 > 420 → 列宽撑到 640
+    expect(cols[1].width).toBe(3 * EV_W + 2 * 8);
+    expect(cols[1].left).toBe(cols[0].left + cols[0].width + V_COL_GAP);
+    // 列与列首尾相接、不留缝
+    expect(cols[2].left).toBe(cols[1].left + cols[1].width + V_COL_GAP);
+  });
+
+  it("纵向命中（列带路径）：整列可命中、列间距不命中（防压邻列轨道）", () => {
+    const cols = buildColBands([1, 3]);
+    // 首列内 / 首列右缘都命中（列带路径整列可命中）
+    expect(hitVertical(V_GUTTER + 100, 200, lanes, 40, ROW_H, cols)).toEqual({
+      laneId: "main",
+      slot: 0,
+    });
+    expect(hitVertical(V_GUTTER + V_COL_W - 1, 200, lanes, 40, ROW_H, cols)).toEqual({
+      laneId: "main",
+      slot: 0,
+    });
+    // 列间距内不命中
+    expect(hitVertical(V_GUTTER + V_COL_W + 10, 200, lanes, 40, ROW_H, cols)).toBeNull();
+    // 第二列堆叠卡的最右一张区域可命中（列宽已自适应）
+    expect(
+      hitVertical(cols[1].left + cols[1].width - 10, 200, lanes, 40, ROW_H, cols),
+    ).toEqual({ laneId: "sub", slot: 0 });
+    // 超出所有列带 → null
+    expect(
+      hitVertical(cols[1].left + cols[1].width + V_COL_GAP + 10, 200, lanes, 40, ROW_H, cols),
+    ).toBeNull();
   });
 
   it("横向：GUTTER 左不命中；行带外不命中；槽号按 STEP 换算", () => {

@@ -22,6 +22,7 @@ import type {
   OutlineZoneDTO,
 } from "@/shared/types/electron";
 import {
+  chainOf,
   compactEras,
   hitHorizontal,
   hitVertical,
@@ -33,6 +34,7 @@ import {
   type ChainEvent,
   type DropTarget,
   type EraRange,
+  type ColBand,
   type LaneBand,
 } from "@/shared/novel/outline";
 import {
@@ -240,12 +242,13 @@ interface OutlineState {
   setDragTrayHint: (on: boolean) => void;
   finishDrag: (commit: boolean) => Promise<void>;
   /** 命中判定（与高亮同源：组件的高亮 overlay 也调这里）。
-   *  横向的行高随同槽堆叠深度变化，因此传入渲染层算好的行带而不是统一行距。 */
+   *  行高 / 列宽随同槽堆叠深度变化，因此传入渲染层算好的行带（横向）或
+   *  列带（纵向）而不是统一行距 / 列距。 */
   hitTest: (
     x: number,
     y: number,
     slotsTop: number,
-    bands: readonly LaneBand[],
+    bands: readonly LaneBand[] | readonly ColBand[],
     rowPitch?: number,
   ) => DropTarget | null;
 }
@@ -925,8 +928,18 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
     }
     const project = state.project;
     if (!project) return;
-    const from = Math.min(a.slot, b.slot);
-    const to = Math.max(a.slot, b.slot);
+    // 成员按**链序切片**：框选「第一章 → 目标章节」要包住链上从起点到目标
+    // 的所有章节（含同槽堆叠的中间章节），只排除链序在目标之后的卡片——
+    // 槽号区间做不到（同槽堆叠的邻卡会被卷进来），链上两点之间切片才可以
+    const chain = chainOf(state.events.map(asChain), a.laneId);
+    const ia = chain.findIndex((item) => item.id === aId);
+    const ib = chain.findIndex((item) => item.id === bId);
+    if (ia < 0 || ib < 0) return;
+    const [lo, hi] = ia <= ib ? [ia, ib] : [ib, ia];
+    const members = chain.slice(lo, hi + 1);
+    const memberSlots = members.map((item) => item.slot);
+    const from = Math.min(...memberSlots);
+    const to = Math.max(...memberSlots);
     // 默认色从七色槽按已有区域数轮换（相邻区域不撞色）；用户仍可右键标签自定义
     const zone: OutlineZoneDTO = {
       id: `ol-z-${Date.now()}`,
@@ -939,6 +952,9 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
       filled: false,
       fromSlot: from,
       toSlot: to,
+      // 显式成员＝链序切片（起点 → 目标含中间章节）；渲染按成员收包，
+      // 同槽堆叠的邻卡（链序在目标之后）不会被卷进来
+      memberIds: members.map((item) => item.id),
       sort: state.zones.length,
     };
     get().pushUndo();
@@ -1317,8 +1333,15 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
       .map((lane) => lane.id);
     if (laneIds.length === 0) return null;
     return state.dir === "h"
-      ? hitHorizontal(x, y, laneIds, bands)
-      : hitVertical(x, y, laneIds, slotsTop, rowPitch);
+      ? hitHorizontal(x, y, laneIds, bands as readonly LaneBand[])
+      : hitVertical(
+          x,
+          y,
+          laneIds,
+          slotsTop,
+          rowPitch,
+          bands as readonly ColBand[],
+        );
   },
 }));
 

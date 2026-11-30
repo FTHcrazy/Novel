@@ -320,6 +320,35 @@ describe("createZoneFromPair：默认色轮换", () => {
   });
 });
 
+describe("createZoneFromPair：链序成员（包住起点 → 目标章节的所有章节）", () => {
+  it("同槽堆叠下框第 1、3 张，成员含链上中间章节、不卷入目标之后的同槽邻卡", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [{ id: "l1", name: "", note: "", sort: 0 }],
+      // 槽 0 堆 e1/e2、槽 2 堆 e3/e4（横向同列 / 纵向同行的多卡排布）；
+      // 链序 = e1 → e2 → e3 → e4
+      events: [
+        event("e1", "l1", 0, 0),
+        event("e2", "l1", 0, 1),
+        event("e3", "l1", 2, 0),
+        event("e4", "l1", 2, 1),
+      ],
+      eras: [],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+
+    const { createZoneFromPair } = useOutlineStore.getState();
+    await createZoneFromPair("e1", "e3");
+
+    const zone = useOutlineStore.getState().zones[0];
+    // 链序切片：e1 → e2 → e3（含中间章节），e4 与 e3 同槽但不卷入
+    expect(zone.memberIds).toEqual(["e1", "e2", "e3"]);
+    expect(zone).toMatchObject({ fromSlot: 0, toSlot: 2 });
+  });
+});
+
 describe("addEventAfter / addTrayEvent：右键新增的两种落点", () => {
   it("在此事件后新增＝同槽堆叠尾（不改链上其他事件的槽号）", async () => {
     useOutlineStore.setState({

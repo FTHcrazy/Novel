@@ -34,8 +34,12 @@ import {
   stackCardTop,
   GUTTER,
   EV_W,
+  buildColBands,
+  zoneOutlinePath,
+  type ZoneRect,
   V_COL_W,
   V_COL_GAP,
+  V_GUTTER,
   type ChainEvent,
   type ChainLink,
   type Box,
@@ -73,6 +77,11 @@ const STRIP_H = 44;
 const V_SLOTS_TOP = 92; // 纵向：列头 36 + 区域标签留白 56
 /** 纵向行槽内距（设计稿 .v-slot padding-top:12）：卡片不贴行槽上沿 */
 const V_SLOT_PAD = 12;
+
+/** 纵向列左缘兜底：列带缺失时退回常量列距（实际列位见组件内的 colX——
+ *  列宽随堆叠深度自适应后，列左缘只能由渲染层算出的列带给出） */
+const colXFallback = (laneIdx: number): number =>
+  V_GUTTER + laneIdx * (V_COL_W + V_COL_GAP);
 // 首帧兜底卡高：真实的 .ol-ev 高度由内容（两行摘要 + 出场区）撑出，min-height
 // 150 只是下限。几何一旦按 150 写死，同槽第二张卡就会压住第一张、卡底也会戳出
 // 行框——渲染后用实测值校正（见 measureCardHeight）。
@@ -533,21 +542,30 @@ export default function OutlineAxis() {
     return map;
   }, [sortedLanes, events]);
 
+  /** 区域成员（渲染唯一口径）：显式 memberIds 优先——同槽堆叠多卡时槽号区间
+   *  表达不了「只包选中几张」；空数组（旧数据 / 兜底）退回槽号区间收包 */
+  const zoneMembers = (zone: OutlineZoneDTO): OutlineEventDTO[] => {
+    const ids =
+      zone.memberIds && zone.memberIds.length > 0
+        ? new Set(zone.memberIds)
+        : null;
+    return events.filter(
+      (event) =>
+        event.laneId === zone.laneId &&
+        (ids ? ids.has(event.id) : event.slot >= zone.fromSlot && event.slot <= zone.toSlot),
+    );
+  };
+
   /**
    * 区域嵌套深度：同泳道内两个区域**重叠**时，跨度大的当外层（框定范围大的
    * 区域包在外面、小的依次在内）；包含关系自然满足，跨度相等按 id 决胜负，
-   * 保证包含关系单向、深度无环。视觉区间 = 区间内实际成员卡的收包
+   * 保证包含关系单向、深度无环。视觉区间 = 成员卡的槽位收包
    * （renderZone 画的不是 fromSlot/toSlot 本身）。
    */
   const zoneDepth = useMemo(() => {
     const ranges = new Map<string, { lane: string; from: number; to: number }>();
     for (const zone of zones) {
-      const members = events.filter(
-        (event) =>
-          event.laneId === zone.laneId &&
-          event.slot >= zone.fromSlot &&
-          event.slot <= zone.toSlot,
-      );
+      const members = zoneMembers(zone);
       if (members.length === 0) continue; // 空区不渲染，不参与嵌套
       ranges.set(zone.id, {
         lane: zone.laneId,
@@ -654,6 +672,25 @@ export default function OutlineAxis() {
     return merged;
   }, [sortedLanes, chainMap]);
 
+  /* ── 纵向列带：列宽随该列最大同槽堆叠数自适应撑开 ──
+     同槽堆叠卡在纵向是横向排的，列宽写死 420 只放得下两张，第三张起会溢出
+     列框、压穿区域线甚至压进邻列轨道——与横向「行高随堆叠深度展开」对偶，
+     列宽也必须与堆叠深度同源（buildColBands）。命中 / 高亮 / 渲染共用这一份。 */
+  const colBands = useMemo(() => {
+    const depths = sortedLanes.map((lane) => {
+      const bySlot = new Map<number, number>();
+      for (const item of chainMap.get(lane.id) ?? []) {
+        bySlot.set(item.slot, (bySlot.get(item.slot) ?? 0) + 1);
+      }
+      return Math.max(1, ...bySlot.values());
+    });
+    return buildColBands(depths);
+  }, [sortedLanes, chainMap]);
+
+  /** 纵向列左缘唯一来源：列带优先，缺列时退回常量列距 */
+  const colX = (laneIdx: number): number =>
+    colBands[laneIdx]?.left ?? colXFallback(laneIdx);
+
   /**
    * 卡片矩形（横/纵统一坐标系）：连线端点落点、浮卡牵线避让、推进链绕行
    * 都消费这一份几何，不在渲染时各算一套坐标。
@@ -664,7 +701,8 @@ export default function OutlineAxis() {
       const x =
         dir === "h"
           ? GUTTER + geo.slot * STEP + (STEP - EV_W) / 2
-          : geo.laneIdx * (V_COL_W + V_COL_GAP) + geo.stackIdx * (EV_W + 8);
+          : (colBands[geo.laneIdx]?.left ?? colXFallback(geo.laneIdx)) +
+            geo.stackIdx * (EV_W + 8);
       const y =
         dir === "h"
           ? stackCardTop(
@@ -676,7 +714,7 @@ export default function OutlineAxis() {
       map.set(id, boxFromRect({ x, y, w: EV_W, h: cardH }));
     }
     return map;
-  }, [layout, dir, laneBands, fallbackBand, cardH, rowPitch]);
+  }, [layout, dir, laneBands, fallbackBand, cardH, rowPitch, colBands]);
 
   /* ── 拖拽：window 级 pointer 跟随 ──
      旧实现把监听挂在 .ol-axis 上、且用「画布相对坐标」定位 fixed 的 ghost：
@@ -735,7 +773,7 @@ export default function OutlineAxis() {
               toCanvasX(e.clientX, rect.left),
               toCanvasY(e.clientY, rect.top),
               V_SLOTS_TOP,
-              [],
+              colBands,
               rowPitch,
             )
         : null;
@@ -759,7 +797,7 @@ export default function OutlineAxis() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [dragging, dir, laneBands, rowPitch, zoom]);
+  }, [dragging, dir, laneBands, rowPitch, zoom, colBands]);
 
   /* ── 画布缩放：Ctrl/⌘ + 滚轮（0.5–2）。
      React 的 onWheel 在根上是 passive 的，preventDefault 必须走原生监听；
@@ -937,8 +975,7 @@ export default function OutlineAxis() {
               }
             : {
                 left:
-                  geo.laneIdx * (V_COL_W + V_COL_GAP) +
-                  geo.stackIdx * (EV_W + 8),
+                  colX(geo.laneIdx) + geo.stackIdx * (EV_W + 8),
                 top: V_SLOTS_TOP + geo.slot * rowPitch + V_SLOT_PAD,
               }
         }
@@ -986,14 +1023,13 @@ export default function OutlineAxis() {
     );
   };
 
-  /* ── 推进链箭头 + 断口标记（横向） ──
+  /* ── 推进链箭头 + 断口标记（横/纵共用，主轴随 dir） ──
      路径/线型严格按设计稿：主色 2px 曲线 + 6px 淡 glow + 实心三角箭头；
-     同格走短直线、跨格错位大走圆角肘、有卡挡路从中点绕行（links.ts）。
-     断口落在路径两端中点，双击可重接（§8.3/FR-12）。 */
+     同格走短直线（横向同格竖排走上下、纵向同格横排走左右）、跨格错位大走
+     圆角肘、有卡挡路从中点绕行（links.ts）。断口落在路径两端中点，双击可重接。 */
   const links = useMemo(() => {
     const items: ChainLink[] = [];
     const breaks: { eventId: string; x: number; y: number }[] = [];
-    if (dir !== "h") return { items, breaks };
     const all = [...cardBoxes.values()];
     for (const lane of sortedLanes) {
       const chain = chainMap.get(lane.id) ?? [];
@@ -1004,7 +1040,7 @@ export default function OutlineAxis() {
         const b = cardBoxes.get(to.id);
         if (!a || !b) continue;
         const obstacles = all.filter((box) => box !== a && box !== b);
-        const link = chainLinkPath(a, b, "h", obstacles, from.slot === to.slot);
+        const link = chainLinkPath(a, b, dir, obstacles, from.slot === to.slot);
         if (to.breakBefore) {
           breaks.push({
             eventId: to.id,
@@ -1249,22 +1285,11 @@ export default function OutlineAxis() {
     if (li === undefined) return null;
     const color = zoneColor(zone);
     const shape = `is-${zone.shape}${zone.solid ? " is-solid" : ""}${zone.filled ? " is-filled" : ""}`;
-    // 同槽堆叠时要包住全部卡：按区间内最大堆叠序号收包（此前高度恒为单卡）
-    const members = events.filter(
-      (event) =>
-        event.laneId === zone.laneId &&
-        event.slot >= zone.fromSlot &&
-        event.slot <= zone.toSlot,
-    );
+    // 成员按 zoneMembers 解析（memberIds 优先：链序切片只包起点 → 目标章节）
+    const members = zoneMembers(zone);
     // 空区不渲染（设计稿 v7.1）：区间内没有任何事件时数据保留、框不画，
     // 否则把 from/to 里的空格也框出来，看起来像「轨道行上凭空多了块区域」
     if (members.length === 0) return null;
-    const firstSlot = Math.min(...members.map((event) => event.slot));
-    const lastSlot = Math.max(...members.map((event) => event.slot));
-    const stackMax = members.reduce(
-      (max, event) => Math.max(max, layout.get(event.id)?.stackIdx ?? 0),
-      0,
-    );
     const editing = editingZone === zone.id;
     const depth = Math.min(zoneDepth.get(zone.id) ?? 0, ZONE_NEST_MAX);
     // 外层框上移、内层框贴卡：lift 与「被几个区域包住」相反（最大嵌套的在内层不动）
@@ -1318,72 +1343,164 @@ export default function OutlineAxis() {
       },
       style: { "--zc": color } as React.CSSProperties,
     };
-    if (dir === "h") {
-      return (
-        <div
-          key={zone.id}
-          className={`ol-band ${shape}`}
-          style={
-            {
-              // 收包实际成员（含空格时区间不外扩）：左右各内收 5px
-              left: GUTTER + firstSlot * STEP + 5,
-              width: (lastSlot - firstSlot + 1) * STEP - 10,
-              // 顶部从行内留白里起（设计稿 band top:52）：比卡顶高 6px，
-              // 标签贴在框顶上方，不压轨道标题 / 时代带；
-              // 嵌套区域外层框逐级上移（底边不动、框体向上长），
-              // 内层的标签页和边线才有地方露出来
-              top:
-                (laneBands[li] ?? fallbackBand).top + ROW_TOP - 6 - lift,
-              height:
-                (stackMax + 1) * cardH +
-                stackMax * STACK_GAP +
-                12 +
-                lift,
-              "--zc": color,
-            } as React.CSSProperties
-          }
-        >
-          <span {...labelProps}>{label}</span>
-        </div>
-      );
+    // ── 成员网格并集轮廓（凹形区域）──
+    // 「包住第 1~3 张」的成员集在 (槽位 × 堆叠层) 网格上是 L 形，矩形 band 会
+    // 把目标之后的同槽邻卡也罩进去；把成员卡当占用格、追踪并集外轮廓，
+    // 相邻卡共享边自然合并，凹形 / 环形都能贴卡走（zone-shape.ts）
+    const memberCells = members.map((m) => ({
+      slot: m.slot,
+      stack: layout.get(m.id)?.stackIdx ?? 0,
+    }));
+    // 成员包围盒内的**空格**补桥接（对齐旧矩形带行为）：链上卡片被移走 / 拖到
+    // 别的线之后，中间留下的空槽、空堆层不再把区域轮廓断成两块；已被非成员卡
+    // 占住的格不补——仍然不圈无关卡
+    const laneCardCells = new Set(
+      events
+        .filter((event) => event.laneId === zone.laneId)
+        .map((event) => `${event.slot},${layout.get(event.id)?.stackIdx ?? 0}`),
+    );
+    let loSlot = Number.POSITIVE_INFINITY;
+    let hiSlot = Number.NEGATIVE_INFINITY;
+    let loStack = Number.POSITIVE_INFINITY;
+    let hiStack = Number.NEGATIVE_INFINITY;
+    for (const cell of memberCells) {
+      loSlot = Math.min(loSlot, cell.slot);
+      hiSlot = Math.max(hiSlot, cell.slot);
+      loStack = Math.min(loStack, cell.stack);
+      hiStack = Math.max(hiStack, cell.stack);
     }
-    // 宽度按区间内「单槽最多卡数」收包（不是成员总数）：多槽区域的每列都要包住
-    const perSlot = new Map<number, number>();
-    for (const event of members) {
-      perSlot.set(event.slot, (perSlot.get(event.slot) ?? 0) + 1);
+    const occupied = new Set<string>();
+    // 统一成 (col,row)：横向 col=槽、row=堆叠层；纵向 col=堆叠层、row=槽
+    const cells: { col: number; row: number }[] = [];
+    for (let slot = loSlot; slot <= hiSlot; slot += 1) {
+      for (let stack = loStack; stack <= hiStack; stack += 1) {
+        const isMember = memberCells.some(
+          (c) => c.slot === slot && c.stack === stack,
+        );
+        if (!isMember && laneCardCells.has(`${slot},${stack}`)) continue;
+        occupied.add(`${slot},${stack}`);
+        cells.push(
+          dir === "h" ? { col: slot, row: stack } : { col: stack, row: slot },
+        );
+      }
     }
-    const maxN = Math.max(...perSlot.values());
-    const bandWidth = Math.min(V_COL_W, maxN * EV_W + (maxN - 1) * 8 + 16);
-    const colX = li * (V_COL_W + V_COL_GAP);
-    // 嵌套外扩向右伸展（列内本就有富余；左侧是时代带/邻列，借了会压上去），
-    // 并截断在列宽 + 列间距的可用空间内，不盖到邻列卡片上
-    const grow = Math.min(lift, V_COL_W + V_COL_GAP - 12 - bandWidth);
-    const width = bandWidth + Math.max(0, grow);
-    // 标签挂在框右缘外侧，右侧剩余空间不足 110px 时改挂框顶上方
-    const innerLabel = V_COL_W + V_COL_GAP - width < 110;
+    const hasCell = (slot: number, stack: number): boolean =>
+      occupied.has(`${slot},${stack}`);
+    const hRect = (col: number, row: number): ZoneRect => ({
+      // 相邻槽共享边（x1(slot) = x0(slot+1)），并集轮廓才连得起来
+      x0: GUTTER + col * STEP + 5,
+      x1: hasCell(col + 1, row)
+        ? GUTTER + (col + 1) * STEP + 5
+        : GUTTER + col * STEP + STEP - 5,
+      y0: (laneBands[li] ?? fallbackBand).top + ROW_TOP - 6 + row * (cardH + STACK_GAP),
+      y1: hasCell(col, row + 1)
+        ? (laneBands[li] ?? fallbackBand).top +
+          ROW_TOP -
+          6 +
+          (row + 1) * (cardH + STACK_GAP)
+        : (laneBands[li] ?? fallbackBand).top +
+          ROW_TOP -
+          6 +
+          row * (cardH + STACK_GAP) +
+          cardH +
+          12,
+    });
+    const vRect = (col: number, row: number): ZoneRect => ({
+      // 相邻堆叠列共享边；最右列放宽 28px 给框体呼吸（x0 已内收 12，
+      // 28-12=16px 右缘边距，与旧版 bandWidth 收口一致）
+      x0: colX(li) - 12 + col * (EV_W + 8),
+      x1: hasCell(row, col + 1)
+        ? colX(li) - 12 + (col + 1) * (EV_W + 8)
+        : colX(li) - 12 + col * (EV_W + 8) + EV_W + 28,
+      y0: V_SLOTS_TOP + row * rowPitch + 5,
+      y1: hasCell(row + 1, col)
+        ? V_SLOTS_TOP + (row + 1) * rowPitch + 5
+        : V_SLOTS_TOP + row * rowPitch + 5 + V_SLOT_PAD + cardH + 8,
+    });
+    // 嵌套 lift 烘进最上排成员格的 y0：外层框**顶边**上移（底边贴卡不动），
+    // 标签贴各自框顶、天然错开——此前「div 上移 lift、轮廓框内下移 lift」两者
+    // 抵消，外框实际没长高，嵌套区域框线全部贴卡同高、标签互相压线
+    const minRow = Math.min(...cells.map((c) => c.row));
+    // 纵向标签挂框右缘外侧，右侧剩余空间不足 110px 时改挂框顶上方
+    const colRightBound =
+      li + 1 < sortedLanes.length
+        ? colX(li + 1)
+        : colX(li) + (colBands[li]?.width ?? V_COL_W) + V_COL_GAP;
+    const maxCol = Math.max(...cells.map((c) => c.col));
+    const baseRect = (col: number, row: number): ZoneRect => {
+      const r = dir === "h" ? hRect(col, row) : vRect(col, row);
+      return row === minRow ? { ...r, y0: r.y0 - lift } : r;
+    };
+    let bx0 = Number.POSITIVE_INFINITY;
+    let by0 = Number.POSITIVE_INFINITY;
+    let bx1 = Number.NEGATIVE_INFINITY;
+    let by1 = Number.NEGATIVE_INFINITY;
+    for (const cell of cells) {
+      const r = baseRect(cell.col, cell.row);
+      bx0 = Math.min(bx0, r.x0);
+      by0 = Math.min(by0, r.y0);
+      bx1 = Math.max(bx1, r.x1);
+      by1 = Math.max(by1, r.y1);
+    }
+    // 纵向嵌套外框右缘向右伸展（同旧版 grow）：外层右侧让出层级边距，
+    // 截断在邻列卡片之前；横向嵌套仍只向上长
+    const grow =
+      dir === "v" && lift > 0
+        ? Math.min(lift, Math.max(0, colRightBound - 12 - bx1))
+        : 0;
+    const rawRect = (col: number, row: number): ZoneRect => {
+      const r = baseRect(col, row);
+      if (grow > 0 && col === maxCol) return { ...r, x1: r.x1 + grow };
+      return r;
+    };
+    for (const cell of cells) {
+      const r = rawRect(cell.col, cell.row);
+      bx0 = Math.min(bx0, r.x0);
+      by0 = Math.min(by0, r.y0);
+      bx1 = Math.max(bx1, r.x1);
+      by1 = Math.max(by1, r.y1);
+    }
+    const pathD = zoneOutlinePath(
+      cells,
+      (col, row) => {
+        const r = rawRect(col, row);
+        return {
+          x0: r.x0 - bx0,
+          y0: r.y0 - by0,
+          x1: r.x1 - bx0,
+          y1: r.y1 - by0,
+        };
+      },
+      // pill 撑到半宽/半高（胶囊）；brace/box 用各自圆角（同旧版 border-radius）
+      zone.shape === "pill"
+        ? Math.min(bx1 - bx0, by1 - by0) / 2
+        : zone.shape === "brace"
+          ? dir === "h"
+            ? 14
+            : 6
+          : 12,
+    );
+    const innerLabel = dir === "v" && colRightBound - 8 - bx1 < 110;
     return (
       <div
         key={zone.id}
-        className={`ol-band is-vt ${shape}`}
+        className={`ol-band${dir === "v" ? " is-vt" : ""} ${shape}`}
         style={
           {
-            // 左缘贴列左缘：不再向左外扩伸进时代带（截图红框问题）
-            left: colX,
-            width,
-            // 外层框逐级上移（底边贴最后一张卡不动、框体向上长）：
-            // 各层标签页贴各自框顶，纵向天然错开成「文件标签」一串，
-            // 首槽时最高上探 48px，正好落在列头下方的 56px 标签留白带里
-            top: V_SLOTS_TOP + firstSlot * rowPitch + 5 - lift,
-            // 底边贴最后一张卡的下缘 + 8px（设计稿按实际卡堆收包，不用槽高近似）
-            height:
-              (lastSlot - firstSlot) * rowPitch + V_SLOT_PAD + cardH + 8 + lift,
+            left: bx0,
+            top: by0,
+            width: bx1 - bx0,
+            height: by1 - by0,
             "--zc": color,
           } as React.CSSProperties
         }
       >
+        <svg className="ol-band__frame" aria-hidden="true">
+          <path d={pathD} fillRule="evenodd" />
+        </svg>
         <span
           {...labelProps}
-          className={`ol-band__label${innerLabel ? " is-inner" : ""}${editing ? " is-editing" : ""}`}
+          className={`ol-band__label${dir === "v" && innerLabel ? " is-inner" : ""}${editing ? " is-editing" : ""}`}
         >
           {label}
         </span>
@@ -1462,7 +1579,15 @@ export default function OutlineAxis() {
     const band = laneBands[laneIdx] ?? fallbackBand;
     return dir === "h"
       ? highlightRect(drag.target, "h", laneIdx, 0, band)
-      : highlightRect(drag.target, "v", laneIdx, V_SLOTS_TOP, band, rowPitch);
+      : highlightRect(
+          drag.target,
+          "v",
+          laneIdx,
+          V_SLOTS_TOP,
+          band,
+          rowPitch,
+          colBands[laneIdx],
+        );
   })();
 
   /* 浮卡（cardX/cardY 都有值才画） */
@@ -1535,6 +1660,56 @@ export default function OutlineAxis() {
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
 
+  /* 连线层（横/纵共用）：推进链箭头 SVG + 断口按钮，同一份几何两种主轴 */
+  const linksLayer = (
+    <>
+      <svg className="ol-links" width="100%" height="100%">
+        {/* glow：主色 6px、12% 透明，压在主线下面（设计稿 arrow 同款） */}
+        {links.items.map((item, index) => (
+          <path key={`g${index}`} d={item.d} className="ol-links__glow" />
+        ))}
+        {links.items.map((item, index) => (
+          <path key={`l${index}`} d={item.d} className="ol-links__path" />
+        ))}
+        {links.items.map((item, index) => {
+          const len = item.short ? 8 : 11;
+          const half = item.short ? 4 : 5;
+          const bx = item.end.x - item.tan.x * len;
+          const by = item.end.y - item.tan.y * len;
+          const points = [
+            `${item.end.x},${item.end.y}`,
+            `${bx - item.tan.y * half},${by + item.tan.x * half}`,
+            `${bx + item.tan.y * half},${by - item.tan.x * half}`,
+          ].join(" ");
+          return (
+            <polygon
+              key={`a${index}`}
+              points={points}
+              className="ol-links__head"
+            />
+          );
+        })}
+      </svg>
+      {/* 断口：双击接回（旧实现只是不画线，作者看不到断在哪） */}
+      {links.breaks.map((item) => (
+        <button
+          key={item.eventId}
+          type="button"
+          className="ol-break"
+          style={{ left: item.x - 9, top: item.y - 9 }}
+          title="推进链在此断开 · 双击接回"
+          aria-label="推进链断口，双击接回"
+          onClick={() => selectEvent(item.eventId)}
+          onDoubleClick={() =>
+            void patchEvent(item.eventId, { breakBefore: false })
+          }
+        >
+          ✂
+        </button>
+      ))}
+    </>
+  );
+
   return (
     <div className="ol-axis" onContextMenu={openCanvasMenu}>
       {dir === "h" ? (
@@ -1585,50 +1760,7 @@ export default function OutlineAxis() {
               }}
             />
           )}
-          <svg className="ol-links" width="100%" height="100%">
-            {/* glow：主色 6px、12% 透明，压在主线下面（设计稿 arrow 同款） */}
-            {links.items.map((item, index) => (
-              <path key={`g${index}`} d={item.d} className="ol-links__glow" />
-            ))}
-            {links.items.map((item, index) => (
-              <path key={`l${index}`} d={item.d} className="ol-links__path" />
-            ))}
-            {links.items.map((item, index) => {
-              const len = item.short ? 8 : 11;
-              const half = item.short ? 4 : 5;
-              const bx = item.end.x - item.tan.x * len;
-              const by = item.end.y - item.tan.y * len;
-              const points = [
-                `${item.end.x},${item.end.y}`,
-                `${bx - item.tan.y * half},${by + item.tan.x * half}`,
-                `${bx + item.tan.y * half},${by - item.tan.x * half}`,
-              ].join(" ");
-              return (
-                <polygon
-                  key={`a${index}`}
-                  points={points}
-                  className="ol-links__head"
-                />
-              );
-            })}
-          </svg>
-          {/* 断口：双击接回（旧实现只是不画线，作者看不到断在哪） */}
-          {links.breaks.map((item) => (
-            <button
-              key={item.eventId}
-              type="button"
-              className="ol-break"
-              style={{ left: item.x - 9, top: item.y - 9 }}
-              title="推进链在此断开 · 双击接回"
-              aria-label="推进链断口，双击接回"
-              onClick={() => selectEvent(item.eventId)}
-              onDoubleClick={() =>
-                void patchEvent(item.eventId, { breakBefore: false })
-              }
-            >
-              ✂
-            </button>
-          ))}
+          {linksLayer}
           <FloatLayer
             casts={floatCasts}
             entities={entities}
@@ -1661,7 +1793,12 @@ export default function OutlineAxis() {
             role="list"
             aria-label="时间轴事件"
             style={{
-              width: sortedLanes.length * (V_COL_W + V_COL_GAP),
+              width:
+                colBands.length > 0
+                  ? colBands[colBands.length - 1].left +
+                    colBands[colBands.length - 1].width +
+                    80
+                  : V_GUTTER + sortedLanes.length * (V_COL_W + V_COL_GAP),
               minHeight: vColsHeight,
             }}
           >
@@ -1670,8 +1807,8 @@ export default function OutlineAxis() {
                 key={lane.id}
                 className="ol-vcol"
                 style={{
-                  left: laneIdx * (V_COL_W + V_COL_GAP),
-                  width: V_COL_W,
+                  left: colX(laneIdx),
+                  width: colBands[laneIdx]?.width ?? V_COL_W,
                 }}
               >
                 {/* 设计稿纵向顺序：列头 36 → 区域标签留白 56 → 首槽（92） */}
@@ -1694,6 +1831,7 @@ export default function OutlineAxis() {
                 }}
               />
             )}
+            {linksLayer}
             <FloatLayer
               casts={floatCasts}
               entities={entities}

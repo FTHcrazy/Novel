@@ -902,6 +902,9 @@ export interface OutlineZoneDTO {
   filled: boolean
   fromSlot: number
   toSlot: number
+  /** 显式成员事件 id：非空时按成员收包渲染（同槽堆叠多卡只包选中几张）；
+   *  空数组 = 旧数据，退回槽号区间收包 */
+  memberIds: string[]
   sort: number
 }
 

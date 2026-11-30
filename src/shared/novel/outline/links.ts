@@ -204,8 +204,11 @@ export function chainLinkPath(
     : { x: centerX(b), y: down ? b.top : b.bottom };
   const ax = isH ? (t.x >= s.x ? 1 : -1) : 0;
   const ay = isH ? 0 : t.y >= s.y ? 1 : -1;
-  const span = Math.max(Math.abs(t.x - s.x), Math.abs(t.y - s.y));
-  const ext = Math.max(28, Math.min(span * 0.55, 130));
+  // 外伸量取主轴跨度的一半：两端控制点对齐在中轴截面上，曲线「沿主轴出卡、
+  // 中段弯向目标」——横向斜连与纵向斜连是同一个形状旋转 90°（此前
+  // min(span*0.55, 130) 的上限让纵向斜跨连线退化成近直线）
+  const main = isH ? Math.abs(t.x - s.x) : Math.abs(t.y - s.y);
+  const ext = Math.max(28, main / 2);
   const px = ax * ext;
   const py = ay * ext;
 
@@ -269,8 +272,13 @@ export function chainLinkPath(
   }
 
   if (hits.length === 0) {
+    // 控制点沿主轴外伸：横向用 px、纵向用 py（此前写死横向约定 s.x+px，
+    // 纵向 px=0 → 控制点与端点重合，斜跨连线退化成一条直线）
+    const d = isH
+      ? `M${s.x} ${s.y} C ${s.x + px} ${s.y}, ${t.x - px} ${t.y}, ${t.x} ${t.y}`
+      : `M${s.x} ${s.y} C ${s.x} ${s.y + py}, ${t.x} ${t.y - py}, ${t.x} ${t.y}`;
     return {
-      d: `M${s.x} ${s.y} C ${s.x + px} ${s.y}, ${t.x - px} ${t.y}, ${t.x} ${t.y}`,
+      d,
       start: s,
       end: t,
       tan,

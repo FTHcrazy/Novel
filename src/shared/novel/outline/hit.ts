@@ -22,6 +22,8 @@ export const ROW_GAP = 24; // 纵向相邻槽之间给卡的呼吸位
 export const GUTTER = 108; // 内容区左缘（标头列 92 + 16 余量）
 export const V_COL_W = 420; // 纵向列宽
 export const V_COL_GAP = 48; // 纵向列间距
+/** 纵向画布左缘留白：首列不贴着时代带（同横向 GUTTER 的呼吸位） */
+export const V_GUTTER = 32;
 export const V_HIT_W = 300; // 纵向命中走廊宽（防隔列过户）
 
 /** 横向行带的内距：上留白（区域 / 时代标签位）+ 下留白 + 同槽堆叠间距 */
@@ -77,6 +79,29 @@ export interface LaneBand {
   height: number;
 }
 
+/** 纵向列带（画布内容坐标系）；宽度由该列的最大堆叠深度决定 */
+export interface ColBand {
+  left: number;
+  width: number;
+}
+
+/**
+ * 纵向列带：按每条泳道的最大堆叠层数自左而右排开。
+ * 同槽堆叠卡在纵向是**横向排**的，列宽写死「只放两张」时第三张起会溢出列框、
+ * 压穿区域线——列宽必须与堆叠深度同源（同横向 buildLaneBands 的行高展开）。
+ */
+export function buildColBands(depths: readonly number[]): ColBand[] {
+  const bands: ColBand[] = [];
+  let cursor = V_GUTTER;
+  for (const depth of depths) {
+    const layers = Math.max(1, depth);
+    const width = Math.max(V_COL_W, layers * EV_W + (layers - 1) * 8);
+    bands.push({ left: cursor, width });
+    cursor += width + V_COL_GAP;
+  }
+  return bands;
+}
+
 /**
  * 命中判定（横向）：指针在画布**内容坐标系**内的 (x, y) → 目标格。
  * - 行（泳道）按 y 落在哪个行带判定，行序与渲染顺序一致；
@@ -98,9 +123,11 @@ export function hitHorizontal(
 }
 
 /**
- * 命中判定（纵向）：列左缘 + V_HIT_W 走廊；走廊外返回 null。
+ * 命中判定（纵向）：列左缘 + 走廊；走廊外返回 null。
  * slotsTop = 列内槽区顶；y < slotsTop 视为第 0 格（列头上方落格 = 插顶）。
  * rowPitch 随实测卡高传入（默认取常量下限），与渲染同源。
+ * cols 传入渲染层算好的列带（列宽随堆叠深度自适应）时按带判定：整列可命中、
+ * 列间距不命中——与卡片渲染同一份几何；不传时退回常量列距（兼容旧调用/测试）。
  */
 export function hitVertical(
   x: number,
@@ -108,13 +135,27 @@ export function hitVertical(
   laneIds: readonly string[],
   slotsTop: number,
   rowPitch: number = ROW_H,
+  cols?: readonly ColBand[],
 ): DropTarget | null {
-  const pitch = V_COL_W + V_COL_GAP;
-  const laneIndex = Math.floor(x / pitch);
-  if (laneIndex < 0 || laneIndex >= laneIds.length) return null;
-  if (x - laneIndex * pitch > V_HIT_W) return null; // 走廊外：右侧留白不命中
   const pitchY = rowPitch > 0 ? rowPitch : ROW_H;
   const slot = y < slotsTop ? 0 : Math.max(0, Math.floor((y - slotsTop) / pitchY));
+  const pitch = V_COL_W + V_COL_GAP;
+
+  // 列带路径（与渲染同源）：整列可命中、列间距不命中（防隔列过户压邻列）
+  if (cols && cols.length > 0) {
+    const idx = cols.findIndex(
+      (col) => x >= col.left && x < col.left + col.width + V_COL_GAP,
+    );
+    if (idx < 0 || idx >= laneIds.length) return null;
+    if (x - cols[idx].left > cols[idx].width) return null;
+    return { laneId: laneIds[idx], slot };
+  }
+
+  // 旧路径（常量列距，兼容旧调用 / 测试）：命中走廊收窄到 V_HIT_W
+  const gx = x - V_GUTTER;
+  const laneIndex = Math.floor(gx / pitch);
+  if (laneIndex < 0 || laneIndex >= laneIds.length) return null;
+  if (gx - laneIndex * pitch > V_HIT_W) return null;
   return { laneId: laneIds[laneIndex], slot };
 }
 
@@ -131,13 +172,15 @@ export function highlightRect(
   slotsTop: number,
   band: LaneBand,
   rowPitch: number = ROW_H,
+  col?: ColBand,
 ): { x: number; y: number; width: number; height: number } {
   if (dir === "v") {
     const pitchY = rowPitch > 0 ? rowPitch : ROW_H;
     return {
-      x: laneIndex * (V_COL_W + V_COL_GAP),
+      // 有列带时与列渲染同源（含 V_GUTTER 左缘留白）；整列所见即所落
+      x: col ? col.left : laneIndex * (V_COL_W + V_COL_GAP),
       y: slotsTop + target.slot * pitchY,
-      width: V_HIT_W,
+      width: col ? col.width : V_HIT_W,
       height: pitchY,
     };
   }

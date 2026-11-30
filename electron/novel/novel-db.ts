@@ -236,6 +236,9 @@ function initializeNovelDb(database: Database.Database): void {
       filled     INTEGER NOT NULL DEFAULT 0,
       from_slot  INTEGER NOT NULL,
       to_slot    INTEGER NOT NULL,
+      /* 显式成员事件 id（JSON 数组）：同槽堆叠多卡时槽号区间表达不了
+         「只包其中两张」，有成员列表的区域按成员收包渲染 */
+      member_ids TEXT NOT NULL DEFAULT '[]',
       sort       INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
@@ -721,6 +724,17 @@ function initializeNovelDb(database: Database.Database): void {
   if (!skillColumns.some((column) => column.name === "grade_id")) {
     database.exec(
       "ALTER TABLE novel_pack_skills ADD COLUMN grade_id TEXT NOT NULL DEFAULT ''",
+    );
+  }
+
+  // 大纲区域显式成员列表（同槽堆叠多卡只包其中几张）：老库补 member_ids 列。
+  // 新库 CREATE TABLE 里已带，pragma 探测保证幂等。
+  const zoneColumns = database.pragma("table_info(novel_outline_zones)") as Array<{
+    name: string;
+  }>;
+  if (zoneColumns.length > 0 && !zoneColumns.some((column) => column.name === "member_ids")) {
+    database.exec(
+      "ALTER TABLE novel_outline_zones ADD COLUMN member_ids TEXT NOT NULL DEFAULT '[]'",
     );
   }
 

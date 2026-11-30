@@ -5,3 +5,4 @@ export * from "./hit";
 export * from "./links";
 export * from "./chips";
 export * from "./search";
+export * from "./zone-shape";
