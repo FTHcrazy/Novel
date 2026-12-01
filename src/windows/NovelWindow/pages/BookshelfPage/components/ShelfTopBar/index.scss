@@ -85,7 +85,8 @@
    * 层级：工具条内的次级入口 < 主色实底「新建作品」，两者都靠组件级变量表达，
    * 不写 :hover 属性规则（antd 的状态规则是 (0,4,0)，压不过）。 */
   &__import.ant-btn,
-  &__global-setting.ant-btn {
+  &__global-setting.ant-btn,
+  &__outline.ant-btn {
     @include widget.ant-button-reset;
     --ant-control-height: 32px;
     --ant-button-padding-inline: 10px;
@@ -142,7 +143,8 @@
     }
 
     &__import.ant-btn,
-    &__global-setting.ant-btn {
+    &__global-setting.ant-btn,
+    &__outline.ant-btn {
       --ant-button-padding-inline: 8px;
       --ant-button-content-font-size: 12px;
     }

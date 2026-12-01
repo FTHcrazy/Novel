@@ -17,6 +17,7 @@ import {
   duplicateChapters as duplicateChaptersRemote,
   fetchChapterContent,
   fetchChaptersContent,
+  createChapterSnapshot,
   fetchChapterSnapshots,
   fetchConfigMany,
   fetchNovelBundleMeta,
@@ -2721,8 +2722,7 @@ export function useNovelData() {
     [],
   );
 
-  /** 回滚：返回该快照的正文，由上层灌入编辑器（需求稿 R3） */
-  const rollbackSnapshot = useCallback(
+  /** 回滚：返回该快照的正文，由上层灌入编辑器（需求稿 R3） */  const rollbackSnapshot = useCallback(
     async (snapshotId: string): Promise<string | null> => {
       const target = snapshots.find((snapshot) => snapshot.id === snapshotId);
       // ⚠️ 必须校验快照属于当前章：抽屉开着时切章，列表可能是上一次请求的结果
@@ -2731,6 +2731,32 @@ export function useNovelData() {
       return target.content;
     },
     [snapshots, activeChapterId],
+  );
+
+  /**
+   * 手动「存为版本」（P1-6）：把**屏幕上这一刻**的正文存成一个带备注的里程碑。
+   *
+   * 正文取 `liveContentOf`（草稿 → 缓存 → 库，从新到旧），因为它们分别对应
+   * 「刚敲下还没进缓存」「进了缓存还没落库」「已经落库」三种状态 —— 只有这条
+   * 链路的顶端才是作者此刻看到的稿子。
+   *
+   * 成功后直接把新快照塞到列表头部，不再整表重拉：重拉会打乱抽屉里的滚动位置。
+   */
+  const createSnapshot = useCallback(
+    async (label: string): Promise<NovelSnapshot | null> => {
+      const chapter = chapters.find((item) => item.id === activeChapterId);
+      if (!chapter) return null;
+      const content = liveContentOf(chapter);
+      const snapshot = await createChapterSnapshot(
+        chapter.id,
+        content,
+        countBySettings(content),
+        label,
+      );
+      if (snapshot) setSnapshots((current) => [snapshot, ...current]);
+      return snapshot;
+    },
+    [activeChapterId, chapters, countBySettings, liveContentOf],
   );
 
   const searchBook = useCallback(
@@ -2829,6 +2855,8 @@ export function useNovelData() {
     removeOutlineEntry,
     loadSnapshots,
     rollbackSnapshot,
+    createSnapshot,
+    liveContentOf,
     searchBook,
     ensureAllContents,
     readChaptersWithContent,

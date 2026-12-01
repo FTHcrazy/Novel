@@ -56,6 +56,10 @@ export interface NovelSnapshotDTO {
   chapterId: string
   content: string
   deltaWords: number
+  /** 'auto' = 保存链路自动留的（环形 20 版）；'manual' = 作者「存为版本」，不回收 */
+  kind: 'auto' | 'manual'
+  /** 手动版本的备注（自动快照为空串） */
+  label: string
   createdAt: number
 }
 
@@ -1222,6 +1226,13 @@ export interface ElectronAPI {
     resetTemplate: () => Promise<{ volumes: number; chapters: number; words: number; entities: number }>
     saveChapter: (id: string, content: string, wordCount: number) => Promise<boolean>
     listSnapshots: (chapterId: string) => Promise<NovelSnapshotDTO[]>
+    /** 手动「存为版本」：正文由渲染层传入（库里的可能落后于 800ms 防抖） */
+    createSnapshot: (
+      chapterId: string,
+      content: string,
+      wordCount: number,
+      label: string,
+    ) => Promise<NovelSnapshotDTO | null>
     addChapter: (chapter: NovelChapterDTO) => Promise<boolean>
     renameChapter: (id: string, title: string) => Promise<boolean>
     /** 删除章节 = 移入回收站（软删除，正文与快照都保留，可恢复） */

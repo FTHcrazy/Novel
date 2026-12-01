@@ -22,8 +22,10 @@ const buildProps = (
   open: true,
   snapshots: [],
   activeChapterId: "c1",
+  currentContent: "",
   onClose: vi.fn(),
   onRollback: vi.fn(),
+  onSaveVersion: vi.fn(),
   ...over,
 });
 
@@ -140,4 +142,74 @@ describe("右侧抽屉收起的可见性隔离（.nv-snap / .nv-setting）", () 
       expect(open).toContain("visibility: visible");
     });
   }
+});
+
+describe("SnapshotDrawer：手动版本（P1-6）", () => {
+  const manual = {
+    id: "s2",
+    chapterId: "c1",
+    content: "第一段。\n第二段。",
+    deltaWords: 12,
+    kind: "manual" as const,
+    label: "改完开头",
+    createdAt: 1_700_000_000_000,
+  };
+  const auto = {
+    id: "s1",
+    chapterId: "c1",
+    content: "第一段。",
+    deltaWords: 5,
+    kind: "auto" as const,
+    label: "",
+    createdAt: 1_700_000_100_000,
+  };
+
+  it("手动版本显示备注条，自动快照显示字数增量", () => {
+    render(<SnapshotDrawer {...buildProps({ snapshots: [auto, manual] })} />);
+    expect(screen.getByText("改完开头")).toBeTruthy();
+    expect(screen.getByText(/\+5 字/)).toBeTruthy();
+  });
+
+  it("存为版本：先展开备注输入，回车才提交（备注可空）", () => {
+    const onSaveVersion = vi.fn();
+    render(<SnapshotDrawer {...buildProps({ onSaveVersion })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /存为版本/ }));
+    // 只点开输入框不该立刻写库 —— 作者还没说这一版叫什么
+    expect(onSaveVersion).not.toHaveBeenCalled();
+
+    const input = screen.getByLabelText("版本备注");
+    fireEvent.change(input, { target: { value: "  大纲对齐前  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onSaveVersion).toHaveBeenCalledWith("大纲对齐前");
+  });
+
+  it("对比：以当前正文为右侧，列出增删行与统计", () => {
+    render(
+      <SnapshotDrawer
+        {...buildProps({ snapshots: [auto], currentContent: "第一段。\n新增一段。" })}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText(/对比/));
+
+    // 相对当前正文：新增 1 行、删除 0 行
+    expect(screen.getByText("+1")).toBeTruthy();
+    expect(screen.getByText("−0")).toBeTruthy();
+    // 新增行带 + 前缀，保留行带两个空格前缀
+    expect(screen.getByText(/\+ 新增一段。/)).toBeTruthy();
+  });
+
+  it("再点一次对比收起（同一时刻只展开一个版本）", () => {
+    const { container } = render(
+      <SnapshotDrawer {...buildProps({ snapshots: [auto], currentContent: "第一段。" })} />,
+    );
+
+    fireEvent.click(screen.getByLabelText(/对比/));
+    expect(container.querySelector(".nv-snap__diff")).not.toBeNull();
+
+    fireEvent.click(screen.getByLabelText(/对比/));
+    expect(container.querySelector(".nv-snap__diff")).toBeNull();
+  });
 });

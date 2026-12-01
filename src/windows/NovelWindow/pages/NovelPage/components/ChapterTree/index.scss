@@ -69,6 +69,7 @@
       color: var(--app-text);
       font-family: inherit;
       font-size: 12px;
+      border-radius: 0;
 
       &::placeholder {
         color: var(--app-text-muted);
@@ -196,8 +197,8 @@
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px;
+    gap: 8px;
+    padding: 9px 8px 10px;
     border-top: 1px solid var(--app-border);
     background: var(--app-surface-alt);
   }
@@ -207,11 +208,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    /* 上排文字左沿与下面三个键的左沿对齐：按钮有自己的 1px 描边 + 圆角，
+       文字贴 1px 会看着比按钮「凸出去一点」，这里补回描边宽度 */
+    padding-inline: 1px;
   }
 
   &__batch-count {
     font-size: 12px;
     font-weight: 600;
+    line-height: 1;
     color: var(--app-text);
   }
 
@@ -230,41 +235,61 @@
     font-weight: 500;
   }
 
+  /* 三等分而非 flex:1：三个键宽度必须一模一样，否则「复制 / 合并 / 删除」二字键
+     会因为各自字号下的内容宽不同而错开，视觉上像三颗大小不一的胶囊 */
   &__batch-acts {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
   }
 
   &__batch-btn.ant-btn {
     @include widget.ant-button-reset;
-    --ant-control-height: 26px;
-    --ant-button-padding-inline: 4px;
+    --ant-control-height: 28px;
+    /* 等宽键里 padding 只负责兜底：字数固定两个字，居中靠 justify-content */
+    --ant-button-padding-inline: 0px;
     --ant-button-content-font-size: 12px;
     --ant-border-radius: var(--app-radius-item);
+    --ant-line-width: 1px;
     --ant-button-default-bg: var(--app-surface);
     --ant-button-default-color: var(--app-text-secondary-strong);
     --ant-button-default-border-color: var(--app-border);
     --ant-button-default-hover-bg: var(--app-surface-hover);
     --ant-button-default-hover-color: var(--app-text-strong);
     --ant-button-default-hover-border-color: var(--app-border-strong);
-    --ant-button-default-active-bg: var(--app-surface-hover);
+    --ant-button-default-active-bg: var(--app-surface-active);
     --ant-button-default-active-color: var(--app-text-strong);
     --ant-button-default-active-border-color: var(--app-border-strong);
     --ant-button-default-shadow: none;
+    /* 禁用态（只选一章时的「合并」）：底色退回面板色，别和可用键长一个样。
+       字色不在这里写 —— antd 的禁用字色走 `--ant-color-text-disabled`，
+       清零层没有覆盖它，已经比正常态弱一档（同 InspirationPanel 的做法） */
+    --ant-button-default-bg-disabled: var(--app-surface-alt);
+    --ant-button-border-color-disabled: var(--app-border);
 
-    flex: 1;
+    /* ⚠️ ant-button-reset 把 antd 的居中排版改成了 `normal`（= flex-start），
+       不补这一行，文字就贴在按钮左沿 —— 等宽键里看着像「按钮没画完」 */
+    justify-content: center;
+    text-align: center;
+
+    width: 100%;
     min-width: 0;
     font-weight: 500;
     cursor: pointer;
   }
 
-  /* 删除键用危险色描边：三个键等宽并排时，只有它需要「先看清再点」 */
+  /* 删除键用弱危险底：不用红色描边（三个并排时三条边一起亮红太吵），
+     靠底色 + 文字色把它和另两个区分开，hover 才落到实底 */
   &__batch-btn--danger.ant-btn {
+    --ant-button-default-bg: var(--app-error-weak);
     --ant-button-default-color: var(--app-error);
-    --ant-button-default-border-color: var(--app-error);
-    --ant-button-default-hover-color: var(--app-primary-contrast);
+    --ant-button-default-border-color: var(--app-error-weak);
     --ant-button-default-hover-bg: var(--app-error);
+    --ant-button-default-hover-color: var(--app-primary-contrast);
     --ant-button-default-hover-border-color: var(--app-error);
+    --ant-button-default-active-bg: var(--app-error);
+    --ant-button-default-active-color: var(--app-primary-contrast);
+    --ant-button-default-active-border-color: var(--app-error);
   }
 }
 

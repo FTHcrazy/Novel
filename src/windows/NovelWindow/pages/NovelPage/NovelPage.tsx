@@ -53,7 +53,7 @@ import {
   removeSettingTemplate,
   saveSettingTemplate,
 } from "./services/novel-service";
-import { formatNumberedLabel } from "./novel-utils";
+import { formatNumberedLabel, volumeDisplayName } from "./novel-utils";
 import { toSettingCategory } from "@/shared/novel/setting-mappers";
 import {
   type EntityOpenPayload,
@@ -158,6 +158,8 @@ export default function NovelPage({
     handleSelectChapter,
     handleSelectWork,
     handleRollback,
+    handleSaveVersion,
+    handleReplaceAll,
     handleOpenEntity,
     handleRestoreRecovery,
     handleBatchDeleteChapters,
@@ -244,6 +246,7 @@ export default function NovelPage({
     handleExportBook,
     handleExportVolume,
     handleExportChapter,
+    handleExportDocx,
     handleExportCard,
     handleSetEntityLevel,
     handleAddCustomType,
@@ -489,6 +492,35 @@ export default function NovelPage({
     for (const chapter of data.chapters) map.set(chapter.id, chapter);
     return map;
   }, [data.chapters]);
+
+  /**
+   * 检索面板的按卷筛选（P1-4）。
+   *
+   * `of` 走 chapterById 这张表而不是每次 `find`：检索命中上千章时，
+   * 「每命中一次扫一遍章节数组」会在渲染期变成千万级比较。
+   */
+  const searchVolumes = useMemo(
+    () => ({
+      options: data.volumes
+        .slice()
+        .sort((a, b) => a.sort - b.sort)
+        .map((volume) => ({
+          id: volume.id,
+          label: volumeDisplayName(
+            volume,
+            editor.settings.numberStyle,
+            editor.settings.volumeSuffix,
+          ),
+        })),
+      of: (chapterId: string) => chapterById.get(chapterId)?.volumeId ?? null,
+    }),
+    [
+      data.volumes,
+      chapterById,
+      editor.settings.numberStyle,
+      editor.settings.volumeSuffix,
+    ],
+  );
 
   /**
    * 出场章节（R21 升级）：读 store 的倒排索引，不再自己扫全书。
@@ -790,6 +822,7 @@ export default function NovelPage({
             onExportBook={() => void handleExportBook()}
             onExportVolume={() => void handleExportVolume()}
             onExportChapter={() => void handleExportChapter()}
+            onExportDocx={(scope) => void handleExportDocx(scope)}
             onToggleLeft={view.toggleLeft}
             onToggleRight={view.toggleRight}
             onToggleSettings={view.toggleSettings}
@@ -1056,10 +1089,14 @@ export default function NovelPage({
               open={view.rightDrawer === "snapshot"}
               snapshots={data.snapshots}
               activeChapterId={data.activeChapterId}
+              currentContent={
+                data.activeChapter ? data.liveContentOf(data.activeChapter) : ""
+              }
               onClose={view.closeRightDrawer}
               onRollback={(snapshotId, snapshotTime) =>
                 void handleRollback(snapshotId, snapshotTime)
               }
+              onSaveVersion={(label) => void handleSaveVersion(label)}
             />
 
             <SettingsDrawer
@@ -1131,6 +1168,8 @@ export default function NovelPage({
             linkCount={data.entityLinkCount}
             filter={view.entityFilter}
             onFilterChange={view.setEntityFilter}
+            searchVolumes={searchVolumes}
+            onReplaceAll={handleReplaceAll}
             detailEntityId={view.detailEntityId}
             onOpenEntity={handleOpenEntity}
             onCloseEntity={view.closeEntityDetail}

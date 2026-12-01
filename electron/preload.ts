@@ -284,6 +284,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       trackedInvoke('novel-chapter-save', id, content, wordCount) as Promise<boolean>,
     listSnapshots: (chapterId: string) =>
       trackedInvoke('novel-snapshot-list', chapterId),
+    createSnapshot: (chapterId: string, content: string, wordCount: number, label: string) =>
+      trackedInvoke('novel-snapshot-create', chapterId, content, wordCount, label),
     addChapter: (chapter: unknown) =>
       trackedInvoke('novel-chapter-add', chapter) as Promise<boolean>,
     renameChapter: (id: string, title: string) =>

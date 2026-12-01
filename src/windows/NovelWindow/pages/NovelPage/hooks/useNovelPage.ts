@@ -43,6 +43,13 @@ import {
   undoSummaryBatch,
 } from "../services/novel-service";
 import { fetchOutlineEntityCastRefs } from "../services/outline-service";
+import { exportDocxFile } from "../services/docx-export";
+import type { DocxBlock } from "@/shared/novel/docx-blocks";
+import {
+  buildBookDocxBlocks,
+  buildChapterDocxBlocks,
+  buildVolumeDocxBlocks,
+} from "@/shared/novel/docx-blocks";
 import { quickAddPackItem } from "@/shared/components/CharacterPack/services/pack-service";
 import {
   exportPhaseText,
@@ -680,7 +687,13 @@ export function useNovelPage() {
    * 两次快速点击可能在 React 重渲染前都通过 `exporting` 检查）。
    */
   const runExport = useCallback(
-    async (label: string, fileName: string, build: () => string): Promise<void> => {
+    async (
+      label: string,
+      fileName: string,
+      build: () => string | DocxBlock[],
+      /** 产物形态：txt 走文本通道，docx 走二进制通道（同一个编排壳，两种落盘） */
+      format: "txt" | "docx" = "txt",
+    ): Promise<void> => {
       if (exportingRef.current) return;
       exportingRef.current = true;
       const exportStart = Date.now();
@@ -699,7 +712,7 @@ export function useNovelPage() {
           label: exportPhaseText("formatting"),
         });
         await yieldForPaint();
-        const content = build();
+        const payload = build();
         setExportProgress({
           exporting: true,
           phase: "writing",
@@ -707,7 +720,10 @@ export function useNovelPage() {
           label: exportPhaseText("writing"),
         });
         await yieldForPaint();
-        const result = await exportTxtFile(fileName, content);
+        const result =
+          format === "docx"
+            ? await exportDocxFile(fileName, payload as DocxBlock[])
+            : await exportTxtFile(fileName, payload as string);
         setExportProgress({
           exporting: true,
           phase: result ? "done" : "cancelled",
@@ -717,7 +733,11 @@ export function useNovelPage() {
         tracePerf("editor", "export", {
           durationMs: Date.now() - exportStart,
           status: result ? "ok" : "cancel",
-          extra: { label, bytes: content.length },
+          // docx 的 payload 是段落数组（压缩前），记条数比记长度更有诊断价值
+          extra:
+            typeof payload === "string"
+              ? { label, bytes: payload.length }
+              : { label, format, blocks: payload.length },
         });
         finishExport(result, label);
       } finally {
@@ -796,6 +816,84 @@ export function useNovelPage() {
       () => buildChapterPlainText(chapter, number, numberingOptions),
     );
   }, [data.activeChapter, data.chapterNumbers, numberingOptions, settings.numberStyle, settings.chapterSuffix, view, runExport]);
+
+  /**
+   * 导出 Word（P1-3）：三档范围与 TXT 子菜单一一对应。
+   *
+   * 与 TXT 的区别只在**产物形态**：段落结构由 shared 的 `docx-blocks` 从同一份
+   * 卷 / 章数据派生，标题行也复用 `buildChapterHeading` —— 同一本书导 TXT 与
+   * 导 Word 不该得到两套章节编号。
+   *
+   * 三档都必须先 `ensureAllContents`：正文懒加载，没打开过的章 content 是空串，
+   * 直接导会得到一本只有标题的空书（且不报错）。
+   */
+  const handleExportDocx = useCallback(
+    async (scope: "book" | "volume" | "chapter"): Promise<void> => {
+      const work = data.works.find((item) => item.id === data.activeWorkId);
+      const bookName = work?.name ?? "未命名作品";
+      if (scope === "book" && data.chapters.length === 0) {
+        view.showToast("当前作品还没有章节", "warning");
+        return;
+      }
+      const chapter = data.activeChapter;
+      if (scope !== "book" && !chapter) {
+        view.showToast("先选中一个章节再导出", "warning");
+        return;
+      }
+      const volume =
+        scope === "volume" && chapter
+          ? data.volumes.find((item) => item.id === chapter.volumeId)
+          : undefined;
+      if (scope === "volume" && !volume) {
+        view.showToast("章节未归属任何卷，请改导整本", "warning");
+        return;
+      }
+
+      const targets =
+        scope === "book"
+          ? data.chapters.map((item) => item.id)
+          : scope === "volume"
+            ? data.chapters
+                .filter((item) => item.volumeId === volume?.id)
+                .map((item) => item.id)
+            : [chapter!.id];
+      await data.ensureAllContents(targets);
+      const hydrated = data.readChaptersWithContent();
+
+      if (scope === "book") {
+        await runExport(
+          "整本 Word",
+          `${bookName.replace(/[\\/:*?"<>|]/g, "_")}.docx`,
+          () => buildBookDocxBlocks(bookName, data.volumes, hydrated, numberingOptions),
+          "docx",
+        );
+        return;
+      }
+      if (scope === "volume" && volume) {
+        await runExport(
+          "当前卷 Word",
+          `${volumeDisplayName(volume, settings.numberStyle, settings.volumeSuffix).replace(/[\\/:*?"<>|]/g, "_")}.docx`,
+          () =>
+            buildVolumeDocxBlocks(volume, hydrated, data.chapterNumbers, numberingOptions),
+          "docx",
+        );
+        return;
+      }
+      const current = hydrated.find((item) => item.id === chapter!.id) ?? chapter!;
+      await runExport(
+        "当前章 Word",
+        `${(current.title || "未命名章节").replace(/[\\/:*?"<>|]/g, "_")}.docx`,
+        () =>
+          buildChapterDocxBlocks(
+            current,
+            data.chapterNumbers.get(current.id) ?? 1,
+            numberingOptions,
+          ),
+        "docx",
+      );
+    },
+    [data, numberingOptions, settings.numberStyle, settings.volumeSuffix, view, runExport],
+  );
 
   /** 导出设定卡（R13 顺手项）：基础字段 + 关联 + 当前境界 */
   const handleExportCard = useCallback(async (): Promise<void> => {
@@ -951,6 +1049,27 @@ export function useNovelPage() {
       view.showToast(`已回滚至 ${formatClock(snapshotTime)} 的快照`);
     },
     [data, editor, view],
+  );
+
+  /**
+   * 存为版本（P1-6）：把此刻的正文打成一个带备注的里程碑。
+   *
+   * 备注可空 —— 强制起名会让作者在半路停下来编名字，反而少用这个功能；
+   * 抽屉里显示成「版本」，作者自己也知道那是哪一刻。
+   */
+  const handleSaveVersion = useCallback(
+    async (label: string): Promise<void> => {
+      const snapshot = await data.createSnapshot(label);
+      if (!snapshot) {
+        view.showToast("存为版本失败，请重试", "warning");
+        return;
+      }
+      view.showToast(
+        snapshot.label ? `已存为版本「${snapshot.label}」` : "已存为版本",
+        "info",
+      );
+    },
+    [data, view],
   );
 
   const handleMark = useCallback(
@@ -2710,6 +2829,67 @@ export function useNovelPage() {
   );
 
   /**
+   * 全书 / 本章替换（P1-4）。
+   *
+   * 走的是与「改名同步正文」同一条链路，原因也一样：
+   * - 当前章必须经编辑器命令（`replaceAll`），否则非受控的 CodeMirror 屏上不变，
+   *   而且这样整次替换还能 Ctrl+Z 撤回；
+   * - 其余章改内存镜像 + `updateChapterContent` 落库 —— 不落库的话下次切进去
+   *   编辑器会把旧正文重新读上来，替换等于白做。
+   *
+   * 替换**不做正则**：一次改掉几十章的正则替换，一旦模式写错（`.` 忘了转义）
+   * 就是不可逆的大面积破坏，而作者能用眼睛核对的前提是「找什么就是换什么」。
+   */
+  const handleReplaceAll = useCallback(
+    async (
+      keyword: string,
+      replacement: string,
+      chapterIds: string[],
+    ): Promise<void> => {
+      const needle = keyword.trim();
+      if (!needle || chapterIds.length === 0) return;
+      const ids = new Set(chapterIds);
+      // 正文懒加载：未加载的章 content 是空串，直接换会「0 处」但显示成功
+      await data.ensureAllContents(chapterIds);
+      const scoped = data
+        .readChaptersWithContent()
+        .filter((chapter) => ids.has(chapter.id));
+      const activeId = data.activeChapterId;
+      const pane = editorPaneRef.current;
+      let changed = 0;
+      let touched = 0;
+      for (const chapter of scoped) {
+        if (chapter.id === activeId && pane) {
+          const replaced = pane.replaceAll(needle, replacement);
+          if (replaced > 0) {
+            changed += replaced;
+            touched += 1;
+          }
+          continue;
+        }
+        const { text, count } = replaceTextOccurrences(
+          chapter.content,
+          needle,
+          replacement,
+        );
+        if (count === 0) continue;
+        // 字数口径跟着用户设置走（含标点 / 只算汉字），与编辑器保存同源
+        const wordCount = countWords(text, editor.settings.wordCountMode);
+        void data.updateChapterContent(chapter.id, text, wordCount);
+        changed += count;
+        touched += 1;
+      }
+      view.showToast(
+        changed > 0
+          ? `已替换 ${formatThousands(changed)} 处（${formatThousands(touched)} 章）`
+          : "没有找到可替换的内容",
+        "info",
+      );
+    },
+    [data, editor.settings.wordCountMode, view],
+  );
+
+  /**
    * 执行改名同步。
    *
    * 当前章走编辑器命令（`replaceAll` → dispatch → 防抖保存）：编辑器是非受控的
@@ -3637,6 +3817,8 @@ export function useNovelPage() {
     openMapWindow,
     packOpening,
     handleRollback,
+    handleSaveVersion,
+    handleReplaceAll,
     handleMark,
     handleOpenEntity,
     handleRestoreRecovery,
@@ -3734,6 +3916,7 @@ export function useNovelPage() {
     handleExportBook,
     handleExportVolume,
     handleExportChapter,
+    handleExportDocx,
     handleExportCard,
     /** D-13：导出进行中态（loading / 阶段文案 / 进度），给工具启动器消费 */
     exportProgress,

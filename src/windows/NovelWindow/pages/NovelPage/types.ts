@@ -113,6 +113,10 @@ export interface NovelSnapshot {
   content: string;
   /** 相对上一版的增量字数，用于「+512 字」展示 */
   deltaWords: number;
+  /** 'auto' = 自动快照（环形 20 版）；'manual' = 作者「存为版本」，不参与回收 */
+  kind: "auto" | "manual";
+  /** 手动版本的备注；自动快照为空串 */
+  label: string;
   createdAt: number;
 }
 

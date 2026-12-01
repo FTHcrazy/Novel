@@ -63,6 +63,8 @@ interface NovelTopBarProps {
   onExportBook: () => void;
   onExportVolume: () => void;
   onExportChapter: () => void;
+  /** 导出 Word（P1-3）：整本 / 当前卷 / 当前章 */
+  onExportDocx: (scope: "book" | "volume" | "chapter") => void;
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onToggleSettings: () => void;
@@ -143,6 +145,7 @@ export default function NovelTopBar({
   onExportBook,
   onExportVolume,
   onExportChapter,
+  onExportDocx,
   onToggleLeft,
   onToggleRight,
   onToggleSettings,
@@ -338,6 +341,7 @@ export default function NovelTopBar({
         onExportBook={onExportBook}
         onExportVolume={onExportVolume}
         onExportChapter={onExportChapter}
+        onExportDocx={onExportDocx}
         aiVisible={aiVisible}
       />
 

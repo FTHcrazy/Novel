@@ -125,8 +125,12 @@ export function normalizeParagraphIndent(content: string): string {
     .join("\n");
 }
 
-/** 章节标题行：「第一章 灵潮起」；章节名为空时退化为纯序号「第一章」 */
-function buildChapterHeading(
+/** 章节标题行：「第一章 灵潮起」；章节名为空时退化为纯序号「第一章」
+ *
+ * 导出给 docx 侧复用（`docx-blocks.ts`）：两种格式的标题必须由**同一个函数**
+ * 生成，否则同一本书导成 TXT 和 Word 会出现两套序号口径。
+ */
+export function buildChapterHeading(
   chapter: PlainTextChapter,
   chapterNumber: number,
   options: ExportNumberingOptions,
@@ -156,6 +160,23 @@ export function buildChapterPlainText(
 }
 
 /**
+ * 卷标题行：「第一卷 · 风起」；卷名是占位名（未命名卷）时只写序号。
+ * 同样导出给 docx 复用，口径与 `volumeDisplayName` 一致。
+ */
+export function buildVolumeHeading(
+  volume: PlainTextVolume,
+  options: ExportNumberingOptions,
+): string {
+  const label = formatNumberedLabel(
+    options.numberStyle,
+    options.volumeSuffix,
+    Math.max(1, volume.sort),
+  );
+  const custom = volume.name === UNNAMED_VOLUME ? "" : volume.name.trim();
+  return custom ? `${label} · ${custom}` : label;
+}
+
+/**
  * 单卷文本：卷标题行（第N卷 · 自定义名，口径同 volumeDisplayName）+ 卷内各章。
  * chapters 传全量（内部按卷筛选 + sort 排序），chapterNumbers 为全书章序表，
  * 保证单卷导出的章节序号与整本 / 界面完全一致。
@@ -166,13 +187,7 @@ export function buildVolumePlainText(
   chapterNumbers: Map<string, number>,
   options: ExportNumberingOptions,
 ): string {
-  const label = formatNumberedLabel(
-    options.numberStyle,
-    options.volumeSuffix,
-    Math.max(1, volume.sort),
-  );
-  const custom = volume.name === UNNAMED_VOLUME ? "" : volume.name.trim();
-  const heading = custom ? `${label} · ${custom}` : label;
+  const heading = buildVolumeHeading(volume, options);
   const body = chapters
     .filter((chapter) => chapter.volumeId === volume.id)
     .sort((a, b) => a.sort - b.sort)

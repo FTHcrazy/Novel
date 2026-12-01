@@ -1,6 +1,7 @@
-import { Button } from "antd";
-import { useEffect, useRef } from "react";
-import { CloseOutlined } from "@ant-design/icons";
+import { Button, Input } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CloseOutlined, DiffOutlined, SaveOutlined } from "@ant-design/icons";
+import { diffLines, countDiff, type DiffLine } from "@/shared/novel/text-diff";
 import { formatClock, formatThousands } from "../../novel-utils";
 import type { NovelSnapshot } from "../../types";
 import "./index.scss";
@@ -9,24 +10,47 @@ interface SnapshotDrawerProps {
   open: boolean;
   snapshots: NovelSnapshot[];
   activeChapterId: string | null;
+  /** 当前正文：手动版本「与当前对比」的右侧 */
+  currentContent: string;
   onClose: () => void;
   onRollback: (snapshotId: string, snapshotTime: number) => void;
+  /** 存为版本：备注由抽屉收集（空串 = 不写备注） */
+  onSaveVersion: (label: string) => void;
 }
 
 /**
- * 历史快照抽屉（D1 / R3）
+ * 抽屉里最多渲染多少行 diff。
+ *
+ * `diffLines` 本身不截断（行数是「改了多少」的依据），但 300px 宽的抽屉里
+ * 渲染上千行只会卡住滚动 —— 展示取舍放在这里，结论仍取自完整结果。
+ */
+const DIFF_RENDER_LIMIT = 120;
+
+/**
+ * 历史快照抽屉（D1 / R3 + P1-6 手动版本）
  *
  * 右侧滑入 300px 的时间线：预览差异后一键回滚。
  * 回滚前可先看内容，回滚后当前正文自动存为新快照——回滚本身也可再回滚。
+ *
+ * 3.0.0 起时间线里混着两类条目：
+ * - 自动快照（保存链路留的，环形 20 版）——「+512 字」；
+ * - 手动版本（作者点「存为版本」）——带备注，**永不回收**，用「版本」标出来。
+ * 两类共用一张表与同一套回滚路径，区别只在展示与回收策略。
  */
 export default function SnapshotDrawer({
   open,
   snapshots,
   activeChapterId,
+  currentContent,
   onClose,
   onRollback,
+  onSaveVersion,
 }: SnapshotDrawerProps) {
   const rootRef = useRef<HTMLElement>(null);
+  /** 备注输入是否展开（null = 收起）：不常写备注的人不该先看到一排输入框 */
+  const [labelDraft, setLabelDraft] = useState<string | null>(null);
+  /** 当前展开对比的快照 id（同一时刻只展开一个，避免抽屉变成一屏绿红） */
+  const [diffId, setDiffId] = useState<string | null>(null);
 
   /**
    * 点抽屉外部关闭 —— 与 SettingsDrawer 同一套战术（文档级 `mousedown` 分流，
@@ -65,11 +89,44 @@ export default function SnapshotDrawer({
     return () => window.removeEventListener("keydown", handleEscape);
   }, [open, onClose]);
 
+  /** 切章 / 关抽屉时收起输入与对比：留着会把上一章的 diff 显示在新章下面 */
+  useEffect(() => {
+    setLabelDraft(null);
+    setDiffId(null);
+  }, [activeChapterId, open]);
+
+  const openDiff = useMemo(() => {
+    if (!diffId) return null;
+    const target = snapshots.find((snapshot) => snapshot.id === diffId);
+    if (!target) return null;
+    const lines = diffLines(target.content, currentContent);
+    return { lines, ...countDiff(lines) };
+  }, [diffId, snapshots, currentContent]);
+
+  const manualCount = snapshots.filter((snapshot) => snapshot.kind === "manual").length;
+
+  const submitLabel = (): void => {
+    onSaveVersion((labelDraft ?? "").trim());
+    setLabelDraft(null);
+  };
+
+  const renderDiffLine = (line: DiffLine, index: number) => (
+    <span
+      key={`${index}-${line.kind}`}
+      className={`nv-snap__diff-line is-${line.kind}`}
+    >
+      {line.kind === "add" ? "+ " : line.kind === "del" ? "− " : "  "}
+      {line.text || " "}
+    </span>
+  );
+
   return (
     <aside ref={rootRef} className={`nv-snap${open ? " is-open" : ""}`}>
       <header className="nv-snap__head">
         <b>历史快照</b>
-        <span className="nv-snap__sub">· 每章保留 20 版</span>
+        <span className="nv-snap__sub">
+          · 自动 20 版{manualCount > 0 ? ` · 版本 ${manualCount} 个` : ""}
+        </span>
         <Button aria-label="关闭" onClick={onClose}>
           <CloseOutlined />
         </Button>
@@ -78,32 +135,106 @@ export default function SnapshotDrawer({
       <div className="nv-snap__body">
         {!activeChapterId ? (
           <p className="nv-snap__empty">选择章节后查看它的快照</p>
-        ) : snapshots.length === 0 ? (
-          <p className="nv-snap__empty">本章还没有快照</p>
         ) : (
-          snapshots.map((snapshot, index) => (
-            <section key={snapshot.id} className="nv-snap__item">
-              <span className="nv-snap__time">{formatClock(snapshot.createdAt)}</span>
-              <span className="nv-snap__delta">
-                {snapshot.deltaWords > 0
-                  ? `+${formatThousands(snapshot.deltaWords)} 字`
-                  : "本章创建"}
-                {index === 0 && " · 当前"}
-              </span>
-              <span className="nv-snap__actions">
-                {index !== 0 && (
-                  <Button
-                    onClick={() => onRollback(snapshot.id, snapshot.createdAt)}
-                  >
-                    回滚
-                  </Button>
-                )}
-              </span>
-              {snapshot.content && (
-                <p className="nv-snap__preview">{snapshot.content.slice(0, 90)}…</p>
-              )}
-            </section>
-          ))
+          <>
+            {/* 存为版本：备注可空（不写就是「某时刻的版本」），回车即存 */}
+            {labelDraft === null ? (
+              <Button
+                className="nv-snap__save"
+                icon={<SaveOutlined />}
+                onClick={() => setLabelDraft("")}
+              >
+                存为版本
+              </Button>
+            ) : (
+              <div className="nv-snap__save-row">
+                <Input
+                  autoFocus
+                  size="small"
+                  maxLength={40}
+                  value={labelDraft}
+                  placeholder="给这一版起个名字（可空）"
+                  aria-label="版本备注"
+                  onChange={(event) => setLabelDraft(event.target.value)}
+                  onPressEnter={submitLabel}
+                />
+                <Button size="small" type="primary" onClick={submitLabel}>
+                  存下
+                </Button>
+                <Button size="small" onClick={() => setLabelDraft(null)}>
+                  取消
+                </Button>
+              </div>
+            )}
+
+            {snapshots.length === 0 ? (
+              <p className="nv-snap__empty">本章还没有快照</p>
+            ) : (
+              snapshots.map((snapshot, index) => (
+                <section key={snapshot.id} className="nv-snap__item">
+                  <span className="nv-snap__time">{formatClock(snapshot.createdAt)}</span>
+                  {snapshot.kind === "manual" ? (
+                    <span className="nv-snap__tag" title="手动存的版本，不参与自动回收">
+                      {snapshot.label || "版本"}
+                    </span>
+                  ) : (
+                    <span className="nv-snap__delta">
+                      {snapshot.deltaWords > 0
+                        ? `+${formatThousands(snapshot.deltaWords)} 字`
+                        : "本章创建"}
+                      {index === 0 && " · 当前"}
+                    </span>
+                  )}
+                  <span className="nv-snap__actions">
+                    <Button
+                      size="small"
+                      icon={<DiffOutlined />}
+                      aria-label={`对比 ${formatClock(snapshot.createdAt)} 这一版`}
+                      onClick={() =>
+                        setDiffId((current) =>
+                          current === snapshot.id ? null : snapshot.id,
+                        )
+                      }
+                    >
+                      对比
+                    </Button>
+                    {index !== 0 && (
+                      <Button
+                        size="small"
+                        onClick={() => onRollback(snapshot.id, snapshot.createdAt)}
+                      >
+                        回滚
+                      </Button>
+                    )}
+                  </span>
+                  {diffId === snapshot.id && openDiff ? (
+                    <div className="nv-snap__diff">
+                      <span className="nv-snap__diff-head">
+                        相对当前正文：
+                        <b className="is-add">+{openDiff.added}</b>{" "}
+                        <b className="is-del">−{openDiff.removed}</b> 行
+                      </span>
+                      <div className="nv-snap__diff-body">
+                        {openDiff.lines
+                          .slice(0, DIFF_RENDER_LIMIT)
+                          .map(renderDiffLine)}
+                        {openDiff.lines.length > DIFF_RENDER_LIMIT && (
+                          <span className="nv-snap__diff-more">
+                            …还有 {openDiff.lines.length - DIFF_RENDER_LIMIT} 行，
+                            回滚前可在正文里看全文
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    snapshot.content && (
+                      <p className="nv-snap__preview">{snapshot.content.slice(0, 90)}…</p>
+                    )
+                  )}
+                </section>
+              ))
+            )}
+          </>
         )}
       </div>
     </aside>

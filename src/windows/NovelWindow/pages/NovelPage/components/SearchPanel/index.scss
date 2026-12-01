@@ -16,6 +16,10 @@
 
   &__box {
     flex: none;
+
+    .ant-input {
+      border-radius: 0;
+    }
   }
 
   &__count {
@@ -36,9 +40,89 @@
     --ant-color-text-disabled: var(--app-text-disabled);
   }
 
-  &__pending {
-    display: grid;
+  /* 按卷筛选 + 替换入口（P1-4）：一行两件小工具，贴着作用域条下面 */
+  &__tools {
+    flex: none;
+    display: flex;
+    align-items: center;
     gap: 6px;
+    margin-top: 6px;
+  }
+
+  &__volume {
+    flex: 1;
+    min-width: 0;
+
+    /* 下拉高度跟这一排的小控件对齐（antd 的 small 是 24px，这里压到 26 与按钮同高） */
+    .ant-select-selector {
+      border-radius: var(--app-radius-item);
+    }
+  }
+
+  /* 「替换」开关：与作用域条同层的小描边键，展开后自己变成收起 */
+  &__replace-toggle.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 26px;
+    --ant-button-padding-inline: 8px;
+    --ant-button-content-font-size: 12px;
+    --ant-button-icon-gap: 4px;
+    --ant-border-radius: var(--app-radius-item);
+    --ant-line-width: 1px;
+    --ant-button-default-bg: transparent;
+    --ant-button-default-color: var(--app-text-secondary-strong);
+    --ant-button-default-border-color: var(--app-border);
+    --ant-button-default-hover-bg: var(--app-surface-hover);
+    --ant-button-default-hover-color: var(--app-text-strong);
+    --ant-button-default-hover-border-color: var(--app-border-strong);
+    --ant-button-default-active-bg: var(--app-surface-hover);
+    --ant-button-default-active-color: var(--app-text-strong);
+    --ant-button-default-active-border-color: var(--app-border-strong);
+    --ant-button-default-shadow: none;
+
+    flex: none;
+    justify-content: center;
+    font-weight: 500;
+
+    /* 展开态用主色标出来：这一排现在多了第二行输入，需要个视觉锚点 */
+    &[aria-pressed="true"] {
+      --ant-button-default-color: var(--app-primary);
+      --ant-button-default-border-color: var(--app-primary);
+      --ant-button-default-hover-color: var(--app-primary);
+      --ant-button-default-hover-border-color: var(--app-primary);
+    }
+  }
+
+  &__replace {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+
+    .ant-input {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+    }
+
+    /* 「全部替换」是危险批量动作：危险色描边，但不满屏红 ——
+       它挨着输入框，实底红会把整行压成警告条 */
+    .ant-btn {
+      @include widget.ant-button-reset;
+      --ant-control-height: 26px;
+      --ant-button-padding-inline: 8px;
+      --ant-button-content-font-size: 12px;
+      --ant-border-radius: var(--app-radius-item);
+      --ant-line-width: 1px;
+
+      flex: none;
+      justify-content: center;
+      font-weight: 500;
+    }
+  }
+
+  &__pending {
+    display: grid;    gap: 6px;
 
     i {
       display: block;

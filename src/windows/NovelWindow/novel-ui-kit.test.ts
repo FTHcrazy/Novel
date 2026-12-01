@@ -200,6 +200,11 @@ function buttonClasses(source: string): Set<string> {
 const NO_RESET_NEEDED = new Set([
   // 书架首屏 CTA：`type="primary"` + `size="large"`，整套造型由组件库给
   "bs-hero__cta",
+  // 书架首屏「大纲 · N 个事件」：与 CTA 同排的描边次级按钮，同样只给一条
+  // `flex: none`（防它在空间不足时被压扁），高度 / 内边距 / 描边全由
+  // `size="large"` 给 —— 清零就得把 large 的三个维度手工复刻，反而和同排
+  // 没挂类名的 CTA 越改越不齐（理由与 bs-hero__cta 相同）
+  "bs-hero__outline",
   // 设定中心 · 分类卡「放置到全局」：只覆盖 default 变体的文字色变量
   // （`--ant-button-default-color` ×3），尺寸仍由 `size="small"` 给
   "nv-sc__publish",

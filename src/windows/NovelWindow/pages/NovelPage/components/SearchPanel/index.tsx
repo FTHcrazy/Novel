@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from "react";
-import { CloseOutlined, SearchOutlined } from "@ant-design/icons";
-import { Button, Input } from "antd";
+import { useEffect, useMemo, useState } from "react";
+import { CloseOutlined, SearchOutlined, SwapOutlined } from "@ant-design/icons";
+import { Button, Input, Popconfirm, Select } from "antd";
 import { Virtuoso } from "react-virtuoso";
 import { useEntityTypeMeta } from "../../hooks/entity-types-context";
 import { splitByKeyword } from "../../novel-utils";
@@ -30,6 +30,23 @@ interface SearchPanelProps {
   activeChapterName: string;
   /** 要素名作用域点开要素详情 */
   onOpenEntity: (entityId: string) => void;
+  /**
+   * 按卷筛选（P1-4 搜索增强）：`options` 供下拉，`of` 把章节映射回卷。
+   * 不传则整条筛选行不出现 —— 没卷体系的旧书不该看到一个空下拉。
+   */
+  volumeFilter?: {
+    options: Array<{ id: string; label: string }>;
+    of: (chapterId: string) => string | null;
+  };
+  /**
+   * 全书 / 本章替换：命中集的章 id 交给页面层执行。
+   * 不传则不出现「替换」入口（只读场景）。
+   */
+  onReplaceAll?: (
+    keyword: string,
+    replacement: string,
+    chapterIds: string[],
+  ) => Promise<void>;
 }
 
 /**
@@ -51,6 +68,8 @@ export default function SearchPanel({
   activeChapterId,
   activeChapterName,
   onOpenEntity,
+  volumeFilter,
+  onReplaceAll,
 }: SearchPanelProps) {
   const { metaOf } = useEntityTypeMeta();
 
@@ -64,6 +83,13 @@ export default function SearchPanel({
   const clear = useSearchStore((state) => state.clear);
   // 最近搜索 chips 行横向溢出时两端渐隐提示（滚动条为隐藏设计）
   const { ref: chipsRef, fadeLeft, fadeRight } = useEdgeFade<HTMLDivElement>();
+
+  /** 按卷筛选：空串 = 不筛（放在本地 state，不污染检索 store —— 它不影响命中集，
+      只影响展示，与 keyword / scope 的生命周期不同） */
+  const [volumeId, setVolumeId] = useState("");
+  /** 替换行是否展开：默认收起，避免「找人」被一排输入框干扰 */
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replacement, setReplacement] = useState("");
 
   // 只做实现注册：identity 变化不再触发任何检索（此前这里是闪烁的根因）
   useEffect(() => {
@@ -93,14 +119,18 @@ export default function SearchPanel({
       }));
   }, [trimmed, isEntityScope, entities]);
 
-  /** 展示结果：全书直出；「本章」按当前编辑章过滤（渲染期，零往返） */
+  /** 展示结果：全书直出；「本章」按当前编辑章过滤；「按卷」再筛一道（渲染期，零往返） */
   const visible = useMemo(() => {
     if (isEntityScope) return entityHits;
+    let list = hits;
     if (scope === "chapter" && activeChapterId) {
-      return hits.filter((hit) => hit.chapterId === activeChapterId);
+      list = list.filter((hit) => hit.chapterId === activeChapterId);
     }
-    return hits;
-  }, [isEntityScope, entityHits, scope, activeChapterId, hits]);
+    if (volumeId && volumeFilter) {
+      list = list.filter((hit) => volumeFilter.of(hit.chapterId) === volumeId);
+    }
+    return list;
+  }, [isEntityScope, entityHits, scope, activeChapterId, hits, volumeId, volumeFilter]);
 
   const total = visible.reduce((sum, hit) => sum + hit.count, 0);
 
@@ -150,6 +180,75 @@ export default function SearchPanel({
           title: item.key === "chapter" && !activeChapterId ? "先选一章" : undefined,
         }))}
       />
+
+      {/* 按卷筛选 + 替换入口：只在正文作用域出现 —— 要素名没有卷，也没有正文可换 */}
+      {!isEntityScope && (volumeFilter || onReplaceAll) && (
+        <div className="nv-search__tools">
+          {volumeFilter && volumeFilter.options.length > 0 && (
+            <Select
+              className="nv-search__volume"
+              size="small"
+              allowClear
+              value={volumeId || undefined}
+              placeholder="全部卷"
+              aria-label="按卷筛选"
+              onChange={(value?: string) => setVolumeId(value ?? "")}
+              options={volumeFilter.options.map((item) => ({
+                value: item.id,
+                label: item.label,
+              }))}
+            />
+          )}
+          {onReplaceAll && (
+            <Button
+              className="nv-search__replace-toggle"
+              size="small"
+              icon={<SwapOutlined />}
+              aria-pressed={replaceOpen}
+              onClick={() => setReplaceOpen((open) => !open)}
+            >
+              替换
+            </Button>
+          )}
+        </div>
+      )}
+
+      {replaceOpen && onReplaceAll && (
+        <div className="nv-search__replace">
+          <Input
+            size="small"
+            value={replacement}
+            placeholder="替换为（留空 = 删除这些词）"
+            aria-label="替换为"
+            onChange={(event) => setReplacement(event.target.value)}
+          />
+          {/* 一次改多章是不可逆的批量动作，必须先问一句 ——
+              文案里把「多少处 / 多少章 / 怎么回滚」都写清，作者才判断得出代价 */}
+          <Popconfirm
+            title={`把 ${total} 处「${trimmed}」换成「${replacement}」？`}
+            description={`涉及 ${visible.length} 章。误换可在历史快照里逐章回滚；担心的话先到书架「数据安全」存一份整库备份。`}
+            okText="全部替换"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            disabled={!trimmed || visible.length === 0}
+            onConfirm={() =>
+              onReplaceAll(
+                trimmed,
+                replacement,
+                visible.map((hit) => hit.chapterId),
+              )
+            }
+          >
+            <Button
+              size="small"
+              danger
+              disabled={!trimmed || visible.length === 0}
+            >
+              全部替换
+            </Button>
+          </Popconfirm>
+        </div>
+      )}
 
       {loading ? (
         <>

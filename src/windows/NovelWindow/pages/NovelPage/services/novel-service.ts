@@ -256,6 +256,21 @@ export async function fetchChapterSnapshots(
   return window.electronAPI!.novel.listSnapshots(chapterId);
 }
 
+/**
+ * 手动「存为版本」（novel-snapshot-create）。
+ *
+ * 正文必须由调用方传入：作者点下去的瞬间，最后一段改动可能还在 800ms 防抖里，
+ * 让主进程自己读库会存成「上一版」，而这个差错事后完全看不出来。
+ */
+export async function createChapterSnapshot(
+  chapterId: string,
+  content: string,
+  wordCount: number,
+  label: string,
+): Promise<NovelSnapshot | null> {
+  return window.electronAPI!.novel.createSnapshot(chapterId, content, wordCount, label);
+}
+
 /** 全书检索：按章节聚合命中次数（内存计算，需求稿 R10） */
 export async function searchAcrossBook(
   keyword: string,

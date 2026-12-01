@@ -115,6 +115,138 @@
     color: var(--app-text-secondary-strong);
   }
 
+  /* 手动版本的备注条：与自动快照的「+N 字」占同一行位置，
+     但用主色弱底 + 图钉形状区分 —— 这是作者自己贴的标签，不是统计 */
+  &__tag {
+    max-width: 132px;
+    padding: 1px 6px;
+    border-radius: var(--app-radius-chip);
+    background: var(--app-primary-weak);
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--app-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 「存为版本」：抽屉里唯一的常驻主动作，占满整行才好点 */
+  &__save.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 28px;
+    --ant-button-padding-inline: 8px;
+    --ant-button-content-font-size: 12px;
+    --ant-button-icon-gap: 4px;
+    --ant-border-radius: var(--app-radius-item);
+    --ant-line-width: 1px;
+    --ant-button-default-bg: var(--app-surface);
+    --ant-button-default-color: var(--app-text-secondary-strong);
+    --ant-button-default-border-color: var(--app-border);
+    --ant-button-default-hover-bg: var(--app-surface-hover);
+    --ant-button-default-hover-color: var(--app-text-strong);
+    --ant-button-default-hover-border-color: var(--app-border-strong);
+    --ant-button-default-active-bg: var(--app-surface-hover);
+    --ant-button-default-active-color: var(--app-text-strong);
+    --ant-button-default-active-border-color: var(--app-border-strong);
+    --ant-button-default-shadow: none;
+
+    justify-content: center;
+    width: 100%;
+    margin-bottom: 8px;
+    font-weight: 500;
+  }
+
+  &__save-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 8px;
+
+    /* 备注输入框吃掉剩余宽度，两个动作键按内容宽收 */
+    .ant-input {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+    }
+
+    .ant-btn {
+      @include widget.ant-button-reset;
+      --ant-control-height: 24px;
+      --ant-button-padding-inline: 8px;
+      --ant-button-content-font-size: 12px;
+      --ant-border-radius: 4px;
+      --ant-line-width: 1px;
+
+      flex: none;
+      justify-content: center;
+      font-weight: 500;
+    }
+  }
+
+  /* ── 版本对比（P1-6）──
+     只列增删行：改动在 300px 里靠 +/− 前缀与底色区分，不做逐字符高亮 ——
+     抽屉宽度下逐字符标色只会变成一片红绿噪点 */
+  &__diff {
+    flex-basis: 100%;
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: var(--app-radius-item);
+    background: var(--app-surface);
+    border: 1px solid var(--app-border);
+  }
+
+  &__diff-head {
+    display: block;
+    font-size: 11px;
+    color: var(--app-text-muted);
+
+    b {
+      font-variant-numeric: tabular-nums;
+
+      &.is-add {
+        color: var(--app-success);
+      }
+
+      &.is-del {
+        color: var(--app-error);
+      }
+    }
+  }
+
+  &__diff-body {
+    display: flex;
+    flex-direction: column;
+    max-height: 180px;
+    margin-top: 4px;
+    overflow: auto;
+    font-size: 11px;
+    line-height: 1.7;
+  }
+
+  &__diff-line {
+    white-space: pre-wrap;
+    word-break: break-all;
+    font-family: inherit;
+    color: var(--app-text-secondary-strong);
+
+    &.is-add {
+      background: var(--app-success-weak);
+      color: var(--app-text-strong);
+    }
+
+    &.is-del {
+      background: var(--app-error-weak);
+      color: var(--app-text-secondary);
+      text-decoration: line-through;
+    }
+  }
+
+  &__diff-more {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--app-text-muted);
+  }
+
   &__actions {
     margin-left: auto;
     display: flex;

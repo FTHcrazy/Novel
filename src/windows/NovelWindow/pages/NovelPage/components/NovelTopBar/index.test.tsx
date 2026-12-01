@@ -46,6 +46,7 @@ function buildProps(over: Partial<Parameters<typeof NovelTopBar>[0]> = {}) {
     onExportBook: vi.fn(),
     onExportVolume: vi.fn(),
     onExportChapter: vi.fn(),
+    onExportDocx: vi.fn(),
     onToggleLeft: vi.fn(),
     onToggleRight: vi.fn(),
     onToggleSettings: vi.fn(),

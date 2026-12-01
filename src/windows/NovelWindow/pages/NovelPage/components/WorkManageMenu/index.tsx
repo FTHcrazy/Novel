@@ -11,6 +11,7 @@ import {
   ExportOutlined,
   FileAddOutlined,
   FileTextOutlined,
+  FileWordOutlined,
   FolderOpenOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -67,6 +68,8 @@ interface WorkManageMenuProps {
   onExportVolume: () => void;
   /** 导出当前章 TXT（R13） */
   onExportChapter: () => void;
+  /** 导出 Word（P1-3）：三档范围与 TXT 一致，只是产物换成带样式的 .docx */
+  onExportDocx: (scope: "book" | "volume" | "chapter") => void;
 }
 
 /**
@@ -90,6 +93,7 @@ export default forwardRef<WorkManageMenuHandle, WorkManageMenuProps>(
       onExportBook,
       onExportVolume,
       onExportChapter,
+      onExportDocx,
       aiVisible = true,
     }: WorkManageMenuProps,
     ref,
@@ -191,6 +195,35 @@ export default forwardRef<WorkManageMenuHandle, WorkManageMenuProps>(
                 },
               ],
             },
+            {
+              // Word 与 TXT 分成两个子菜单而不是「导出 → 格式 → 范围」两级：
+              // 平铺后每种格式各三档，一次点击就能落到「整本 Word」，
+              // 而两级要点两次且第二级长得和第一级一样，容易点错层级
+              key: "export-docx",
+              icon: <FileWordOutlined />,
+              label: "导出 Word",
+              disabled: !activeWorkName,
+              children: [
+                {
+                  key: "export-docx-book",
+                  icon: <FileTextOutlined />,
+                  label: "整本",
+                  disabled: !activeMeta || activeMeta.chapters === 0,
+                },
+                {
+                  key: "export-docx-volume",
+                  icon: <FileAddOutlined />,
+                  label: "当前卷",
+                  disabled: !hasActiveChapter,
+                },
+                {
+                  key: "export-docx-chapter",
+                  icon: <FileTextOutlined />,
+                  label: "当前章",
+                  disabled: !hasActiveChapter,
+                },
+              ],
+            },
             { type: "divider" as const },
             {
               key: "delete",
@@ -219,6 +252,9 @@ export default forwardRef<WorkManageMenuHandle, WorkManageMenuProps>(
             else if (key === "export-book") onExportBook();
             else if (key === "export-volume") onExportVolume();
             else if (key === "export-chapter") onExportChapter();
+            else if (key === "export-docx-book") onExportDocx("book");
+            else if (key === "export-docx-volume") onExportDocx("volume");
+            else if (key === "export-docx-chapter") onExportDocx("chapter");
             else if (key === "delete") setModalKind("delete");
             else if (key === "reset-template") setModalKind("reset-template");
           },

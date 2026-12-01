@@ -60,6 +60,17 @@ interface SupportPanelProps {
   detailEntityId: string | null;
   onOpenEntity: (entityId: string) => void;
   onCloseEntity: () => void;
+  /** 检索面板的按卷筛选（P1-4）：卷下拉选项 + 章节→卷映射 */
+  searchVolumes?: {
+    options: Array<{ id: string; label: string }>;
+    of: (chapterId: string) => string | null;
+  };
+  /** 检索面板的全书替换（P1-4）：命中集的章 id 交给页面层执行 */
+  onReplaceAll?: (
+    keyword: string,
+    replacement: string,
+    chapterIds: string[],
+  ) => Promise<void>;
   getEntityRelations: (
     entityId: string,
     type: EntityType,
@@ -202,6 +213,8 @@ export default function SupportPanel({
   onFilterChange,
   detailEntityId,
   onOpenEntity,
+  searchVolumes,
+  onReplaceAll,
   onCloseEntity,
   getEntityRelations,
   settings,
@@ -769,6 +782,8 @@ export default function SupportPanel({
               activeChapterId={activeChapterId}
               activeChapterName={activeChapterTitle}
               onOpenEntity={onOpenEntity}
+              volumeFilter={searchVolumes}
+              onReplaceAll={onReplaceAll}
             />
           )}
           {activeTab === "tools" &&

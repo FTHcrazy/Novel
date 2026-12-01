@@ -199,6 +199,8 @@ function ctxMenu(aiVisible: boolean, aiAvailable: boolean) {
       x={10}
       y={10}
       text="他缓缓抬起手"
+      pos={0}
+      onSplit={() => {}}
       onAddToPack={() => {}}
       onMark={() => {}}
       onPolish={() => {}}
@@ -254,6 +256,8 @@ describe("EntityContextMenu：AI 块的三种呈现", () => {
         x={10}
         y={10}
         text="他缓缓抬起手"
+        pos={0}
+        onSplit={() => {}}
         onAddToPack={onAddToPack}
         onMark={() => {}}
         onPolish={() => {}}

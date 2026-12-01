@@ -120,6 +120,10 @@ function initializeNovelDb(database: Database.Database): void {
       content TEXT NOT NULL,
       word_count INTEGER NOT NULL DEFAULT 0,
       delta_words INTEGER NOT NULL DEFAULT 0,
+      /* 3.0.0 手动版本打点：'auto' = 保存链路的自动快照（环形保留 20 版），
+         'manual' = 作者主动「存为版本」，带备注且**不参与**自动快照的回收 */
+      kind TEXT NOT NULL DEFAULT 'auto',
+      label TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_novel_snapshots_chapter
@@ -783,6 +787,26 @@ function initializeNovelDb(database: Database.Database): void {
       `CREATE INDEX IF NOT EXISTS idx_novel_chapters_outline_event
         ON novel_chapters(outline_event_id)`,
     );
+  }
+
+  // 3.0.0 手动版本打点（P1-6）：快照表补 kind / label。
+  // ⚠️ 老库的快照全部是自动快照，所以 kind 的默认值必须是 'auto' ——
+  // 默认成 '' 的话，回收逻辑按 `kind = 'auto'` 过滤会把历史快照全部漏掉，
+  // 表现为老用户的快照永久堆积（不报错，只是库越用越大）。
+  {
+    const snapshotColumns = database.pragma("table_info(novel_snapshots)") as Array<{
+      name: string;
+    }>;
+    if (!snapshotColumns.some((column) => column.name === "kind")) {
+      database.exec(
+        "ALTER TABLE novel_snapshots ADD COLUMN kind TEXT NOT NULL DEFAULT 'auto'",
+      );
+    }
+    if (!snapshotColumns.some((column) => column.name === "label")) {
+      database.exec(
+        "ALTER TABLE novel_snapshots ADD COLUMN label TEXT NOT NULL DEFAULT ''",
+      );
+    }
   }
 
   // 大纲七表（v7.1）： CASTS 孤儿清理——事件被外部物理删除后（如老版本数据

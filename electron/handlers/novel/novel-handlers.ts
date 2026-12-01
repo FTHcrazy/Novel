@@ -76,6 +76,9 @@ interface NovelSnapshotRow {
   content: string;
   word_count: number;
   delta_words: number;
+  /** 'auto' = 保存链路自动留的；'manual' = 作者「存为版本」 */
+  kind: string | null;
+  label: string | null;
   created_at: number;
 }
 
@@ -1589,9 +1592,11 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
         if (!chapter) return false;
         const delta = wordCount - (chapter.word_count ?? 0);
         // 只取用到的两列：这里是每次自动保存都要跑的高频路径，
-        // SELECT * 会白读一份完整正文（长章 20KB+）却一次都不用
+        // SELECT * 会白读一份完整正文（长章 20KB+）却一次都不用。
+        // ⚠️ 只比**自动**快照：作者手动存一版同名正文后，不该因此把下一次
+        // 自动快照推迟 5 分钟（手动版本是里程碑，不是保存节奏的锚点）
         const last = dbGet(
-          "SELECT word_count, created_at FROM novel_snapshots WHERE chapter_id = ? ORDER BY created_at DESC LIMIT 1",
+          "SELECT word_count, created_at FROM novel_snapshots WHERE chapter_id = ? AND kind = 'auto' ORDER BY created_at DESC LIMIT 1",
           [id],
         ) as { word_count: number; created_at: number } | undefined;
         const shouldSnapshot =
@@ -1600,13 +1605,15 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
           now - last.created_at >= SNAPSHOT_INTERVAL_MS;
         if (shouldSnapshot) {
           dbRun(
-            "INSERT INTO novel_snapshots (id, chapter_id, content, word_count, delta_words, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO novel_snapshots (id, chapter_id, content, word_count, delta_words, kind, label, created_at) VALUES (?, ?, ?, ?, ?, 'auto', '', ?)",
             [createId("s"), id, content, wordCount, wordCount - (last?.word_count ?? 0), now],
           );
-          // 环形保留：只留最近 SNAPSHOT_KEEP 版
+          // 环形保留：只留最近 SNAPSHOT_KEEP 版**自动**快照。
+          // 手动版本（kind='manual'）不参与回收 —— 那是作者明确要留下的里程碑，
+          // 写满 20 版正文就被清掉等于「存了也白存」。
           dbRun(
-            `DELETE FROM novel_snapshots WHERE chapter_id = ? AND id IN (
-               SELECT id FROM novel_snapshots WHERE chapter_id = ?
+            `DELETE FROM novel_snapshots WHERE chapter_id = ? AND kind = 'auto' AND id IN (
+               SELECT id FROM novel_snapshots WHERE chapter_id = ? AND kind = 'auto'
                ORDER BY created_at DESC LIMIT -1 OFFSET ?
              )`,
             [id, id, SNAPSHOT_KEEP],
@@ -1635,8 +1642,58 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
       chapterId: row.chapter_id,
       content: row.content,
       deltaWords: row.delta_words,
+      kind: row.kind === "manual" ? ("manual" as const) : ("auto" as const),
+      label: row.label ?? "",
       createdAt: row.created_at,
     })),
+  );
+
+  /**
+   * 手动「存为版本」（P1-6）：正文由渲染层传。
+   *
+   * 为什么不让主进程自己读库里的 content：作者点「存为版本」时，最后的改动
+   * 可能还在 800ms 防抖里没落库 —— 主进程读到的是上一个版本，存下来的
+   * 「里程碑」比屏幕上看到的少一段，而这类差错事后无法察觉。
+   * 渲染层手里就是作者眼前的正文，直接收下最可靠。
+   *
+   * 与自动快照共用一张表：回滚、抽屉列表、删章级联清理都不必写第二套。
+   */
+  ipcMain.handle(
+    "novel-snapshot-create",
+    (_event, chapterId: string, content: string, wordCount: number, label: string) => {
+      const now = Date.now();
+      // 与自动保存同一道校验：章节已删 / 进了回收站就不写，避免留下悬空快照
+      const chapter = dbGet(
+        "SELECT word_count FROM novel_chapters WHERE id = ? AND deleted_at IS NULL",
+        [chapterId],
+      ) as { word_count?: number | null } | undefined;
+      if (!chapter) return null;
+      const id = createId("s");
+      // 备注上限 40 字：抽屉只有 300px 宽，再长也显示不全，还会把时间行挤掉
+      const trimmed = String(label ?? "").trim().slice(0, 40);
+      dbRun(
+        "INSERT INTO novel_snapshots (id, chapter_id, content, word_count, delta_words, kind, label, created_at) VALUES (?, ?, ?, ?, ?, 'manual', ?, ?)",
+        [
+          id,
+          chapterId,
+          content,
+          wordCount,
+          wordCount - (chapter.word_count ?? 0),
+          trimmed,
+          now,
+        ],
+      );
+      logUsage("snapshot", { chapterId, words: wordCount, manual: true });
+      return {
+        id,
+        chapterId,
+        content,
+        deltaWords: wordCount - (chapter.word_count ?? 0),
+        kind: "manual" as const,
+        label: trimmed,
+        createdAt: now,
+      };
+    },
   );
 
   // 新建章节（渲染层已生成 id，主进程只负责落库）
