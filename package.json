@@ -97,6 +97,7 @@
     "npmRebuild": false,
     "electronDist": "node_modules/electron/dist",
     "compression": "maximum",
+    "artifactName": "Novel.Setup.${ext}",
     "afterPack": "./scripts/after-pack.js",
     "directories": {
       "output": "release"
