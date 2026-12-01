@@ -219,6 +219,13 @@ interface OutlineState {
     x: number,
     y: number,
   ) => Promise<void>;
+  /** 一键收回所有浮卡（视觉态，不进撤销栈，与单卡收回同语义） */
+  collectFloats: () => Promise<void>;
+
+  /** 画布滚动定位请求（搜索命中导航 / Ctrl+Enter 定位选中卡共用）；
+   *  画布消费后置 null，避免重挂载重放 */
+  readonly scrollRequest: { eventId: string; token: number } | null;
+  scrollToEvent: (eventId: string) => void;
 
   // ── 区域 / 时代带 ──
   createZoneFromPair: (aId: string, bId: string) => Promise<void>;
@@ -370,6 +377,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
   bodyFocusToken: 0,
   zoom: 1,
   tidyFlash: null,
+  scrollRequest: null,
 
   load: async (projectId) => {
     const seq = ++outlineLoadSeq;
@@ -918,6 +926,38 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
       ),
     });
     await commit(setOutlineCast(next));
+  },
+
+  /** 一键收回所有浮卡：与单卡「拖回宿主卡 = 收纳」同语义（视觉态） */
+  collectFloats: async () => {
+    const state = get();
+    const floats = state.casts.filter(
+      (cast) => cast.cardX !== null || cast.cardY !== null,
+    );
+    if (floats.length === 0) return;
+    const floated = new Set(floats.map((c) => `${c.eventId}/${c.entityId}`));
+    set({
+      casts: state.casts.map((cast) =>
+        floated.has(`${cast.eventId}/${cast.entityId}`)
+          ? { ...cast, cardX: null, cardY: null }
+          : cast,
+      ),
+    });
+    await Promise.all(
+      floats.map((cast) =>
+        commit(setOutlineCast({ ...cast, cardX: null, cardY: null })),
+      ),
+    );
+    void fb().message.success(`已收回 ${floats.length} 张浮卡`);
+  },
+
+  scrollToEvent: (eventId) => {
+    set({
+      scrollRequest: {
+        eventId,
+        token: (get().scrollRequest?.token ?? 0) + 1,
+      },
+    });
   },
 
   /** 「包一个区域」（FR-14a）：两步选点成区，跨线拦截 */

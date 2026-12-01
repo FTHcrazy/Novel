@@ -17,6 +17,7 @@ import OutlinePanel from "./components/OutlinePanel";
 import OutlineList from "./components/OutlineList";
 import RenameDialog from "./components/RenameDialog";
 import { bindOutlineFeedback, useOutlineStore } from "./store/useOutlineStore";
+import { outlineSearchHits } from "@/shared/novel/outline";
 import "./index.scss";
 
 export default function OutlinePage({
@@ -71,6 +72,8 @@ export default function OutlinePage({
      把「请求到达」「请求被消费后变 null」两步合并成一次装载；StrictMode
      的二次挂载也因 ref 已置位而跳过。 */
   const handledRequestRef = useRef<number | null>(null);
+  /** 搜索命中导航：上次跳到的命中卡（命中集变化后自动从头循环） */
+  const navRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -94,14 +97,26 @@ export default function OutlinePage({
     if (!visible) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
+      const inSearch =
+        target?.closest(".ol-toolbar__search") != null;
+      // 搜索框例外：Enter / Shift+Enter 仍交给命中导航（此前被「输入框聚焦
+      // 不响应」的守卫整体吞掉，搜索框里按 Enter 什么都不会发生）
+      const searchEnter =
+        inSearch &&
+        event.key === "Enter" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.isComposing; // 中文输入法选字确认的 Enter 不触发导航
       if (
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
+          target.isContentEditable) &&
+        !searchEnter
       ) {
         return;
       }
+      if (searchEnter) event.preventDefault();
       const mod = event.ctrlKey || event.metaKey;
       // 弹窗（删除确认 / 改名 / 改范围）打开时，画布快捷键不得穿透
       const modalOpen = document.querySelector(".ant-modal-wrap") !== null;
@@ -180,9 +195,51 @@ export default function OutlinePage({
         return;
       }
 
-      if (event.key === "Enter" && selected) {
-        event.preventDefault();
-        state.focusEventBody();
+      if (event.key === "Enter") {
+        // Ctrl/Cmd+Enter：定位选中卡（长画布 / 缩放后找卡）
+        if (mod) {
+          event.preventDefault();
+          if (selEventId) state.scrollToEvent(selEventId);
+          return;
+        }
+        // 搜索命中导航（P1）：Enter / Shift+Enter 循环跳转命中卡并画布居中
+        if (state.query.trim()) {
+          const hits = outlineSearchHits(
+            {
+              events: state.events,
+              entities: state.entities,
+              casts: state.casts,
+              lanes: state.lanes,
+              zones: state.zones,
+              eras: state.eras,
+            },
+            state.query,
+          );
+          if (hits && hits.size > 0) {
+            event.preventDefault();
+            const ordered = state.events
+              .filter((item) => hits.has(item.id))
+              .sort(
+                (a, b) =>
+                  a.slot - b.slot ||
+                  (a.laneId ?? "").localeCompare(b.laneId ?? ""),
+              );
+            const at = ordered.findIndex((item) => item.id === navRef.current);
+            const next = event.shiftKey
+              ? ordered[(at <= 0 ? ordered.length : at) - 1]
+              : ordered[(at + 1) % ordered.length];
+            if (next) {
+              navRef.current = next.id;
+              state.selectEvent(next.id);
+              state.scrollToEvent(next.id);
+            }
+            return;
+          }
+        }
+        if (selected && !inSearch) {
+          event.preventDefault();
+          state.focusEventBody();
+        }
         return;
       }
       if (event.key.toLowerCase() === "n" && !mod) {

@@ -226,6 +226,19 @@
       right: -4px;
     }
   }
+
+  /* hover 时热区加宽（横向 9→16px / 纵向 7→12px）：细拖边精度差 */
+  &:hover .ol-era__edge {
+    &.is-l {
+      left: -7px;
+      width: 16px;
+    }
+
+    &.is-r {
+      right: -7px;
+      width: 16px;
+    }
+  }
 }
 
 .ol-strip__hint {
@@ -338,6 +351,18 @@
       bottom: -3px;
     }
   }
+
+  /* hover 热区加高（7→12px）：纵向拖下缘精度差 */
+  &:hover .ol-era__edge {
+    &.is-t {
+      top: -5px;
+      height: 12px;
+    }
+
+    &.is-b {
+      height: 12px;
+    }
+  }
 }
 
 /* ── 泳道行（横向） ── */
@@ -384,6 +409,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     cursor: text;
+  }
+
+  &__no {
+    flex: 0 0 auto;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--app-text-muted);
+    font-variant-numeric: tabular-nums;
+    /* 逢十对齐一位数宽度，序号增长不挤名字 */
+    min-width: 8px;
   }
 
   &__cnt {
@@ -808,6 +843,98 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
     margin-bottom: 4px;
     font-weight: 600;
   }
+
+  /* 空态 CTA：容器 pointer-events none，按钮自己放行 */
+  &-cta {
+    pointer-events: auto;
+    margin-top: 12px;
+    height: 30px;
+    padding: 0 14px;
+    border: 1px solid var(--app-primary);
+    border-radius: var(--app-radius-pill, 999px);
+    background: var(--app-primary-weak);
+    color: var(--app-primary-strong);
+    font-size: 13px;
+    cursor: pointer;
+    transition:
+      background var(--app-t-fast) var(--app-ease-standard),
+      box-shadow var(--app-t-fast) var(--app-ease-standard);
+
+    &:hover {
+      background: color-mix(in srgb, var(--app-primary) 18%, transparent);
+      box-shadow: var(--app-shadow-card);
+    }
+  }
+}
+
+/* 浮卡收纳汇总条：sticky 钉在滚动容器视口右下，长画布滚动时始终可见
+   （绝对定位锚画布底会随内容滚走）；不进 zoom 画布子树，尺寸不随缩放 */
+.ol-floatbar {
+  position: sticky;
+  right: 20px;
+  bottom: 14px;
+  z-index: 8;
+  // 块级收缩 + margin auto 推到右侧（inline-flex 的 auto margin 不生效）
+  display: flex;
+  width: fit-content;
+  margin-left: auto;
+  margin-right: 20px;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border-radius: var(--app-radius-pill, 999px);
+  background: var(--app-surface-elevated);
+  border: 1px solid var(--app-border-strong);
+  box-shadow: var(--app-shadow-card);
+
+  &__txt {
+    font-size: 12px;
+    color: var(--app-text-secondary);
+    white-space: nowrap;
+  }
+
+  &__btn {
+    height: 24px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--app-primary-weak);
+    color: var(--app-primary-strong);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--app-t-fast) var(--app-ease-standard);
+
+    &:hover {
+      background: color-mix(in srgb, var(--app-primary) 22%, transparent);
+    }
+  }
+}
+
+/* 断口首次引导气泡：挂第一个断口旁，6s 自动消失且 localStorage 记住不再出现 */
+.ol-break-hint {
+  position: absolute;
+  z-index: 9;
+  max-width: 220px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--app-surface-elevated);
+  border: 1px solid var(--app-border-strong);
+  box-shadow: var(--app-shadow-pop);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-text-secondary);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* 拖拽期间停掉卡片 hover 过渡：pointermove 每帧都会经过别的卡，
+   hover 态切换的 border/box-shadow/transform 过渡是白做的 */
+.ol-hcanvas.is-dragging .ol-ev,
+.ol-vcols.is-dragging .ol-ev {
+  transition: none;
+  transform: none;
 }
 
 /* era / 泳道右键菜单（Dropdown 内嵌 ul） */

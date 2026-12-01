@@ -420,9 +420,11 @@ export default function OutlineAxis() {
   const patchEra = useOutlineStore((s) => s.patchEra);
   const deleteEra = useOutlineStore((s) => s.deleteEra);
   const setCastPosition = useOutlineStore((s) => s.setCastPosition);
+  const collectFloats = useOutlineStore((s) => s.collectFloats);
   const addEventAfter = useOutlineStore((s) => s.addEventAfter);
   const addTrayEvent = useOutlineStore((s) => s.addTrayEvent);
   const addLane = useOutlineStore((s) => s.addLane);
+  const addEvent = useOutlineStore((s) => s.addEvent);
   const tidy = useOutlineStore((s) => s.tidy);
 
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -492,6 +494,33 @@ export default function OutlineAxis() {
   const flashIds = useMemo(
     () => new Set(tidyFlash?.ids ?? []),
     [tidyFlash],
+  );
+  /* ── 画布滚动定位（搜索命中导航 / Ctrl+Enter 定位选中卡共用）：
+      消费后置 null，避免视图切换重挂载时重放滚动 ── */
+  const scrollRequest = useOutlineStore((s) => s.scrollRequest);
+  const axisRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!scrollRequest) return;
+    const axis = axisRef.current;
+    const el = axis?.querySelector<HTMLElement>(
+      `[data-event-id="${scrollRequest.eventId}"]`,
+    );
+    // 手动把卡心对到滚动容器视口中心：scrollIntoView 会被更外层的滚动
+    // 祖先劫持（滚了外层不滚内层），且对 zoom 画布的坐标换算不可靠——
+    // 两边都用 getBoundingClientRect（视觉像素），scrollBy 增量即准确
+    if (axis && el) {
+      const aRect = axis.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const dx =
+        eRect.left + eRect.width / 2 - (aRect.left + aRect.width / 2);
+      const dy = eRect.top + eRect.height / 2 - (aRect.top + aRect.height / 2);
+      axis.scrollBy({ left: dx, top: dy, behavior: "smooth" });
+    }
+    useOutlineStore.setState({ scrollRequest: null });
+  }, [scrollRequest]);
+  /* ── 断口首次引导：气泡提示「双击 ✂ 可接回」，展示 6s 或点击后不再出现 ── */
+  const [breakHintSeen, setBreakHintSeen] = useState(
+    () => localStorage.getItem("ol-break-hint") === "1",
   );
 
   /**
@@ -1087,6 +1116,17 @@ export default function OutlineAxis() {
     return { items, breaks };
   }, [dir, sortedLanes, chainMap, cardBoxes]);
 
+  /* 断口引导：首次出现断口 6s 后记住（localStorage），点击/双击 ✂ 也算看过 */
+  const showBreakHint = links.breaks.length > 0 && !breakHintSeen;
+  useEffect(() => {
+    if (!showBreakHint) return undefined;
+    const timer = window.setTimeout(() => {
+      localStorage.setItem("ol-break-hint", "1");
+      setBreakHintSeen(true);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [showBreakHint]);
+
   /* ── era：拖边改范围（拖动预览、松手一次提交） ──
      era 入参取自 compactedEras（已收拢），基准必须跟渲染同一坐标系，否则存在
      空洞时按下位置与视觉位置不一致、松手会跳。 */
@@ -1375,6 +1415,7 @@ export default function OutlineAxis() {
       );
     const labelProps = {
       className: `ol-band__label${editing ? " is-editing" : ""}`,
+      title: zone.name || "未命名区域（双击改名）",
       onDoubleClick: () => setEditingZone(zone.id),
       // 标签也接入 hover 高亮（框线悬停区小，标签是最稳的悬停目标）
       onPointerEnter: () => setHotZone(zone.id),
@@ -1588,6 +1629,7 @@ export default function OutlineAxis() {
     lane: OutlineLaneDTO,
     compact: boolean,
     color: string,
+    idx: number,
   ): React.ReactNode => {
     const dim = !matchLabel(lane.name, query);
     const count = (chainMap.get(lane.id) ?? []).length;
@@ -1612,10 +1654,15 @@ export default function OutlineAxis() {
             }}
           />
         ) : (
-          <b onDoubleClick={() => setEditingLane(lane.id)}>
+          <b
+            title={lane.name || "未命名时间线"}
+            onDoubleClick={() => setEditingLane(lane.id)}
+          >
             {/* 泳道色点（设计稿 .lane-dot）：颜色按泳道序号取强调色槽，
                 纵向列头的 2px 轨道色线也读同一个 --lc */}
             <span className="ol-lanehead__dot" />
+            {/* 序号前缀：色盲用户也能区分轨道（色点之外的第二维度） */}
+            <span className="ol-lanehead__no">{idx + 1}</span>
             {lane.name || "未命名时间线"}
           </b>
         )}
@@ -1652,6 +1699,24 @@ export default function OutlineAxis() {
     (cast): cast is OutlineCastDTO & { cardX: number; cardY: number } =>
       cast.cardX !== null && cast.cardY !== null,
   );
+
+  /** 浮卡收纳汇总条：有浮卡时常驻画布右下角，一键全部收回（P1：隐藏收纳
+   *  动作不再只靠「拖回宿主卡」这一个不可发现的交互） */
+  const floatBar =
+    floatCasts.length > 0 ? (
+      <div className="ol-floatbar">
+        <span className="ol-floatbar__txt">
+          {floatCasts.length} 张浮卡未收纳
+        </span>
+        <button
+          type="button"
+          className="ol-floatbar__btn"
+          onClick={() => void collectFloats()}
+        >
+          一键收回
+        </button>
+      </div>
+    ) : null;
 
   /** 画布右键（设计稿 v6.5 分支）：时间条空白＝按列新增时间段；其余空白＝新增事件 / 时间线 / 整理 */
   const openCanvasMenu = (e: React.MouseEvent): void => {
@@ -1757,22 +1822,36 @@ export default function OutlineAxis() {
           title="推进链在此断开 · 双击接回"
           aria-label="推进链断口，双击接回"
           onClick={() => selectEvent(item.eventId)}
-          onDoubleClick={() =>
-            void patchEvent(item.eventId, { breakBefore: false })
-          }
+          onDoubleClick={() => {
+            localStorage.setItem("ol-break-hint", "1");
+            setBreakHintSeen(true);
+            void patchEvent(item.eventId, { breakBefore: false });
+          }}
         >
           ✂
         </button>
       ))}
+      {/* 断口首次引导：气泡挂第一个断口旁，6s 自动消失且不再出现 */}
+      {showBreakHint && links.breaks[0] && (
+        <div
+          className="ol-break-hint"
+          style={{
+            left: links.breaks[0].x + 14,
+            top: links.breaks[0].y - 9,
+          }}
+        >
+          推进链在此断开 · 双击 ✂ 可接回
+        </div>
+      )}
     </>
   );
 
   return (
-    <div className="ol-axis" onContextMenu={openCanvasMenu}>
+    <div className="ol-axis" ref={axisRef} onContextMenu={openCanvasMenu}>
       {dir === "h" ? (
-        <div
-          className="ol-hcanvas"
-          ref={canvasRef}
+      <div
+        className={`ol-hcanvas${drag ? " is-dragging" : ""}`}
+        ref={canvasRef}
           role="list"
           aria-label="时间轴事件"
           style={{
@@ -1815,7 +1894,7 @@ export default function OutlineAxis() {
                   height: band.height,
                 }}
               >
-                {renderLaneHead(lane, false, laneColorOf(laneIdx))}
+                {renderLaneHead(lane, false, laneColorOf(laneIdx), laneIdx)}
               </div>
             );
           })}
@@ -1860,7 +1939,7 @@ export default function OutlineAxis() {
         <div className="ol-vwrap" style={{ zoom }}>
           {renderEraRail(vColsHeight)}
           <div
-            className="ol-vcols"
+            className={`ol-vcols${drag ? " is-dragging" : ""}`}
             ref={canvasRef}
             role="list"
             aria-label="时间轴事件"
@@ -1885,7 +1964,7 @@ export default function OutlineAxis() {
               >
                 {/* 设计稿纵向顺序：列头 36 → 区域标签留白 56 → 首槽（92） */}
                 <div className="ol-vcol__head">
-                  {renderLaneHead(lane, true, laneColorOf(laneIdx))}
+                  {renderLaneHead(lane, true, laneColorOf(laneIdx), laneIdx)}
                 </div>
                 <div className="ol-vcol__sp" />
               </div>
@@ -1928,6 +2007,10 @@ export default function OutlineAxis() {
           </div>
         </div>
       )}
+
+      {/* 浮卡收纳汇总条：sticky 钉在滚动容器视口右下（绝对定位会随画布
+          内容滚走，长画布上根本看不见） */}
+      {floatBar}
 
       {drag &&
         (() => {
@@ -1982,6 +2065,15 @@ export default function OutlineAxis() {
           {lanes.length === 0
             ? "先建一条时间线，再按 N 新建第一个事件"
             : "从左侧托盘把卡片拖到轨道行，或按 N 新建第一个事件"}
+          {lanes.length > 0 && (
+            <button
+              type="button"
+              className="ol-axis__empty-cta"
+              onClick={() => void addEvent(null)}
+            >
+              新建第一个事件（N）
+            </button>
+          )}
         </div>
       )}
 
