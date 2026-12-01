@@ -1,16 +1,17 @@
 # Windows 安装包构建 + GitHub Release 分发
 #
 # 为什么存在：Electron 桌面应用无法在 Pages 上运行，GitHub 承担的角色是
-# **安装包分发**。本工作流把 `pnpm electron:build` 的产物（release/*.exe）
+# **安装包分发**。本工作流把 `pnpm electron:build:nomap` 的产物（release/*.exe）
 # 自动挂到 Release 上，给出稳定下载地址 https://github.com/FTHcrazy/Novel/releases
 #
 # 两种触发：
 #   1. push tag（v1.3.0）→ 自动构建 + 发布同版本 Release
-#   2. 手动 workflow_dispatch → 只构建（发布草稿由下方 draft 输入控制）
+#   2. 手动 workflow_dispatch → 只构建（是否挂 Release 由下方输入控制）
 #
-# 镜像策略说明：仓库 .npmrc 把 electron / electron-builder 指向 npmmirror（国内本地
-# 加速用）。GitHub 的 runner 在境外，走官方源更快也更稳，因此这里用环境变量覆盖
-# （scripts/ensure-electron.mjs 的优先级是「环境变量 > .npmrc」）。
+# 镜像策略说明：仓库 .npmrc 把 electron 指向 npmmirror（国内本地加速用）。GitHub 的
+# runner 在境外，装 Electron 时用官方源更快更稳，故此处用环境变量覆盖（优先级是
+# 「环境变量 > .npmrc」，见 scripts/ensure-electron.mjs）。electron-builder 的二进制
+# 镜像写死在 npm 脚本里，不在此覆盖。
 
 name: Release (Windows)
 
@@ -75,15 +76,15 @@ jobs:
           ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
         run: pnpm install --frozen-lockfile
 
-      # 与 package.json 的 electron:build 保持同一套步骤，唯一区别是不注入国内镜像
-      - name: 构建安装包
+      # 走 package.json 的 electron:build:nomap（= NOVEL_WITH_MAP=0 + electron:build），
+      # 刻意不在 CI 里重写 tsc / vite / electron-builder 三步：
+      # 构建入口只留脚本一处，否则将来脚本改了（加签名、加产物目录、加校验）CI 会静默落后。
+      # 该脚本自带的 electron-builder 二进制镜像（npmmirror）在境外 runner 上也可用，
+      # 无需也不要在这里覆盖 —— cross-env 会无条件覆盖同名环境变量。
+      - name: 构建安装包（不含地图窗口）
         env:
-          ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          pnpm exec tsc -b
-          pnpm exec vite build
-          pnpm exec electron-builder --publish never
+        run: pnpm electron:build:nomap
 
       - name: 产物清单（便于在日志里核对体积）
         shell: bash
