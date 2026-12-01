@@ -79,6 +79,11 @@ jobs:
       # 走 package.json 的 electron:build:nomap（= NOVEL_WITH_MAP=0 + electron:build），
       # 刻意不在 CI 里重写 tsc / vite / electron-builder 三步：
       # 构建入口只留脚本一处，否则将来脚本改了（加签名、加产物目录、加校验）CI 会静默落后。
+      #
+      # ⚠️ 上游脚本必须保留 `electron-builder --publish never`：electron-builder 在 CI 里
+      # 默认「顺手发布到 GitHub」，没有 GH_TOKEN 时它会以
+      # "GitHub Personal Access Token is not set" 退出 1，包已打好却整个 job 失败。
+      # 发布统一由下方 softprops 步骤负责（资产名、说明、latest.yml 都在那里控制）。
       - name: 构建安装包（不含地图窗口）
         shell: bash
         env:
