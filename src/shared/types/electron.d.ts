@@ -937,6 +937,16 @@ export interface OutlineProjectListResult {
   works: OutlineProjectDTO[]
 }
 
+/** 作品角色 → 大纲实体的同步结果（syncWorkCharacters 返回） */
+export interface OutlineCharacterSyncResultDTO {
+  /** 本次新建的大纲实体数 */
+  inserted: number
+  /** 本次覆写的既有实体数（内容无变化的行不产出写入） */
+  updated: number
+  /** 同步后的实体全量：渲染层直接对齐内存，不再 load 一次 */
+  entities: OutlineEntityDTO[]
+}
+
 /** 回收站条目 */
 export interface NovelTrashItemDTO {
   kind: NovelTrashKind
@@ -1412,6 +1422,17 @@ export interface ElectronAPI {
     eraDelete: (eraId: string) => Promise<boolean>
     /** 「由此大纲创建作品」：单事务建书 + 绑定；失败（UNIQUE 冲突）返回 null */
     bindWork: (projectId: string, name: string, genre: string | null) => Promise<string | null>
+    /** 作品先行：还没绑定任何大纲的作品（绑定已有作品的候选列表） */
+    unboundWorks: () => Promise<Array<{ id: string; name: string }>>
+    /** 草稿大纲绑定已有作品；失败（该书已被另一份大纲绑定）返回 false */
+    bindExistingWork: (projectId: string, workId: string) => Promise<boolean>
+    /**
+     * 作品角色要素镜像进大纲实体表（幂等 upsert；大纲实体 id = 作品要素 id）。
+     * 绑定已有作品成功后与每次装载已绑定大纲时调用。
+     */
+    syncWorkCharacters: (projectId: string) => Promise<OutlineCharacterSyncResultDTO | null>
+    /** 要素 id 在大纲里的引用反查（作品右栏删除确认前的提示数据） */
+    entityCastRefs: (entityId: string) => Promise<{ events: number; casts: number; linked: boolean }>
     /** 章节拍入 / 取消拍入（eventId null = 取消） */
     chapterLink: (chapterId: string, eventId: string | null) => Promise<boolean>
     /** 批量整存（撤销栈回放 / 数据迁移专用）：单事务整体替换六表内容 */

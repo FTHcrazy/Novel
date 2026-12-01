@@ -13,6 +13,7 @@ import { message as staticMessage, Modal as staticModal } from "antd";
 import type { ModalFuncProps } from "antd";
 import type {
   OutlineCastDTO,
+  OutlineCharacterSyncResultDTO,
   OutlineEraDTO,
   OutlineEntityDTO,
   OutlineEventDTO,
@@ -27,6 +28,7 @@ import {
   hitHorizontal,
   hitVertical,
   looseEvents,
+  nextLaneName,
   normalizeEras,
   resizeEra,
   resolveEraOverlaps,
@@ -58,6 +60,8 @@ import {
   setOutlineCast,
   trashOutlineProject,
   bindOutlineWork,
+  bindOutlineToExistingWork,
+  syncOutlineWorkCharacters,
 } from "../../NovelPage/services/outline-service";
 
 export type OutlineMode = "axis" | "list";
@@ -171,6 +175,8 @@ interface OutlineState {
   renameProjectOf: (projectId: string, name: string) => Promise<void>;
   trashProject: (projectId: string) => Promise<boolean>;
   bindWork: (name: string, genre: string | null) => Promise<boolean>;
+  /** 绑定已有作品（作品先行）：workName 仅用于成功提示 */
+  bindExistingWork: (workId: string, workName: string) => Promise<boolean>;
 
   // ── 视图状态 ──
   setMode: (mode: OutlineMode) => void;
@@ -355,6 +361,39 @@ function ensurePlaceholderEra(eras: OutlineEraDTO[]): OutlineEraDTO[] {
  */
 let outlineLoadSeq = 0;
 
+/**
+ * 作品角色要素 → 大纲实体的同步出口（绑定已有作品成功后 / 装载已绑定大纲时
+ * 各调一次）。幂等：内容没变的行不产出写入。
+ *
+ * - 有实际写入时提示一条（新增 N · 更新 M），让「为什么大纲里多了角色」可解释；
+ * - 零变化静默：每次进大纲都跑，弹 toast 就是噪音；
+ * - 失败静默：同步是锦上添花，大纲装载本身已经成功，不该再弹错打断作者；
+ * - expectSeq 传入时（装载路径）只有最新代次能写状态，防止切换大纲后被
+ *   迟到的同步结果覆盖新项目的实体；bind 路径不传 seq，靠项目 id 比对兜底。
+ */
+async function syncWorkCharactersInto(
+  projectId: string,
+  expectSeq?: number,
+): Promise<void> {
+  let result: OutlineCharacterSyncResultDTO | null;
+  try {
+    result = await syncOutlineWorkCharacters(projectId);
+  } catch (error) {
+    console.error("[outline] 作品角色同步失败", error);
+    return;
+  }
+  if (!result) return;
+  if (expectSeq !== undefined && expectSeq !== outlineLoadSeq) return;
+  const state = useOutlineStore.getState();
+  if (state.project?.id !== projectId) return;
+  useOutlineStore.setState({ entities: result.entities });
+  if (result.inserted + result.updated > 0) {
+    void fb().message.success(
+      `已同步作品要素：新增 ${result.inserted} · 更新 ${result.updated}`,
+    );
+  }
+}
+
 export const useOutlineStore = create<OutlineState>((set, get) => ({
   project: null,
   lanes: [],
@@ -405,6 +444,12 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
         drag: null,
         undoStack: [],
       });
+      // 已绑定作品：装载即同步一遍角色要素（作品要素卡是事实源）。同步结果
+      // 带全量实体，直接对齐内存；seq 守卫防止切换大纲时迟到结果覆盖新项目。
+      // 草稿（workId 为空）没有可同步的来源，连 IPC 都不发。
+      if (bundle.project.workId) {
+        await syncWorkCharactersInto(bundle.project.id, seq);
+      }
     } catch (error) {
       if (seq !== outlineLoadSeq) return; // 过期请求的失败不该弹 toast
       // 错误必须透出：吞掉它排查就只能靠猜（曾经为此空转过一轮）
@@ -514,6 +559,24 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
     return true;
   },
 
+  /** 绑定已有作品（作品先行场景）：成功后本大纲脱离草稿态，
+   *  并立刻把作品的角色要素镜像进大纲（bindOutlineToExistingWork 幂等 +
+   *  syncOutlineWorkCharacters 幂等，重试安全） */
+  bindExistingWork: async (workId, workName) => {
+    const project = get().project;
+    if (!project) return false;
+    const ok = await bindOutlineToExistingWork(project.id, workId);
+    if (!ok) {
+      void fb().message.error("绑定失败：该书可能已绑定过其他大纲");
+      return false;
+    }
+    set({ project: { ...project, workId } });
+    void fb().message.success(`已绑定到《${workName}》`);
+    // 绑定成功 = 大纲第一次见到这本书：拉一遍角色，右侧 CastPicker 马上可选
+    await syncWorkCharactersInto(project.id);
+    return true;
+  },
+
   setMode: (mode) => set({ mode }),
   setDir: (dir) => set({ dir }),
   setQuery: (query) => set({ query }),
@@ -530,9 +593,11 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
       return;
     }
     get().pushUndo();
+    // 默认名：无线 = 主线；有线 = 副线 N（跳过已占用序号）——落库就有名字，
+    // 行头不再出现「未命名时间线」，作者要改也是在这个名字上改
     const lane: OutlineLaneDTO = {
       id: `ol-l-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      name: "",
+      name: nextLaneName(get().lanes.map((item) => item.name)),
       note: "",
       sort: get().lanes.length,
     };

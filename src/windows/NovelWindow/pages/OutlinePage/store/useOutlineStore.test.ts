@@ -7,7 +7,12 @@
  * 4. addEraNextTo 不得落库出重叠区间。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { OutlineEraDTO, OutlineEventDTO, OutlineProjectDTO } from "@/shared/types/electron";
+import type {
+  OutlineEntityDTO,
+  OutlineEraDTO,
+  OutlineEventDTO,
+  OutlineProjectDTO,
+} from "@/shared/types/electron";
 
 vi.mock("antd", () => ({
   message: {
@@ -40,12 +45,15 @@ vi.mock("../../NovelPage/services/outline-service", () => ({
   setOutlineCast: vi.fn(async () => true),
   trashOutlineProject: vi.fn(async () => true),
   bindOutlineWork: vi.fn(async () => null),
+  bindOutlineToExistingWork: vi.fn(async () => true),
+  syncOutlineWorkCharacters: vi.fn(async () => null),
 }));
 
 import {
   fetchOutlineBundle,
   fetchOutlineProjects,
   saveOutlineEra,
+  syncOutlineWorkCharacters,
 } from "../../NovelPage/services/outline-service";
 import {
   PLACEHOLDER_ERA_ID,
@@ -103,6 +111,8 @@ beforeEach(() => {
   resetOutlineStore();
   vi.mocked(fetchOutlineProjects).mockReset();
   vi.mocked(fetchOutlineBundle).mockReset();
+  vi.mocked(syncOutlineWorkCharacters).mockReset();
+  vi.mocked(syncOutlineWorkCharacters).mockResolvedValue(null);
 });
 
 describe("openDraft：projectId / workId 双键反查", () => {
@@ -129,6 +139,52 @@ describe("openDraft：projectId / workId 双键反查", () => {
     await useOutlineStore.getState().openDraft();
 
     expect(fetchOutlineBundle).toHaveBeenCalledWith("d1");
+  });
+});
+
+describe("load：已绑定大纲装载即同步作品角色", () => {
+  const entityDto = (id: string, name: string): OutlineEntityDTO => ({
+    id,
+    type: "char",
+    name,
+    aliases: "",
+    body: "",
+    colorSlot: "",
+  });
+
+  it("已绑定项目：同步被调用且实体全量写回内存", async () => {
+    vi.mocked(fetchOutlineBundle).mockImplementation(async (id: string) => bundle(id));
+    vi.mocked(syncOutlineWorkCharacters).mockResolvedValue({
+      inserted: 2,
+      updated: 1,
+      entities: [entityDto("e-1", "林晚"), entityDto("e-2", "陆沉")],
+    });
+
+    await useOutlineStore.getState().load("p2");
+
+    expect(syncOutlineWorkCharacters).toHaveBeenCalledWith("p2");
+    expect(useOutlineStore.getState().entities.map((e) => e.id)).toEqual([
+      "e-1",
+      "e-2",
+    ]);
+  });
+
+  it("未绑定草稿：不触发同步", async () => {
+    vi.mocked(fetchOutlineBundle).mockImplementation(async (id: string) => bundle(id));
+
+    await useOutlineStore.getState().load("d1");
+
+    expect(syncOutlineWorkCharacters).not.toHaveBeenCalled();
+  });
+
+  it("同步失败不阻断装载：bundle 数据保留", async () => {
+    vi.mocked(fetchOutlineBundle).mockImplementation(async (id: string) => bundle(id));
+    vi.mocked(syncOutlineWorkCharacters).mockRejectedValue(new Error("ipc down"));
+
+    await useOutlineStore.getState().load("p2");
+
+    expect(useOutlineStore.getState().loading).toBe(false);
+    expect(useOutlineStore.getState().project?.id).toBe("p2");
   });
 });
 
@@ -170,6 +226,35 @@ describe("placeEvent：槽位变更触发 era 收包", () => {
 
     const next = useOutlineStore.getState().eras.find((item) => item.id === "era1");
     expect(next).toMatchObject({ fromSlot: 0, toSlot: 1 });
+  });
+});
+
+describe("addLane：默认命名（无线 = 主线，有线 = 副线 N 跳号）", () => {
+  it("首条线叫主线，第二、三条按序号顺延且跳过占用", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [],
+      events: [],
+      eras: [],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+
+    await useOutlineStore.getState().addLane();
+    expect(useOutlineStore.getState().lanes[0]?.name).toBe("主线");
+
+    await useOutlineStore.getState().addLane();
+    expect(useOutlineStore.getState().lanes[1]?.name).toBe("副线 2");
+
+    // 作者把第二条改成「副线 3」的自定义序 → 新线跳号到 4
+    useOutlineStore.setState({
+      lanes: useOutlineStore.getState().lanes.map((lane, index) =>
+        index === 1 ? { ...lane, name: "副线 3" } : lane,
+      ),
+    });
+    await useOutlineStore.getState().addLane();
+    expect(useOutlineStore.getState().lanes[2]?.name).toBe("副线 4");
   });
 });
 

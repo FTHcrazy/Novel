@@ -3,8 +3,9 @@
  *
  * 版式直接对齐 v9 原型：
  * · Tab「事件」：.p-title 标题 / .p-meta 标签组（泳道·第 N 格 / 时间文本 / N 个出场）
- *   / 虚线「＋ 包一个区域」/ 正文 /「出场角色」行（圆头像 + 名字 + 共 N 处 + ›）
- * · Tab「角色汇总」：未选中 = 全部实体列表（按出场数排序）；选中 = .sum-card
+ *   / 虚线「＋ 包一个区域」/ 正文 /「出场要素」行（圆头像 + 名字 + 共 N 处 + ›）
+ * · Tab「要素汇总」：未选中 = 全部实体**按类型分组**（角色 / 势力 / 物品 / 地点 / 线索，
+ *   组内按出场数排序；绑定了作品的会分组同步展示书籍要素）；选中 = .sum-card
  *   汇总卡 +「出现在」+「没出场的实体」
  *
  * 输入提交（§15）：本地态 + 300ms 防抖落库，切事件 / 卸载 / 失焦立即 flush。
@@ -209,6 +210,24 @@ export default function OutlinePanel() {
   );
   const unusedEntities = allEntities.filter((entity) => countOf(entity.id) === 0);
 
+  /**
+   * 要素分组（与新建下拉同序）：固定类型序，组内沿用出场数降序。
+   * 绑定作品后同步进来的地点 / 势力 / 物品天然落进各自的组——
+   * 「角色汇总」升级成「要素汇总」后列表不再是一锅混排。
+   */
+  const entityGroups = useMemo(() => {
+    const order: OutlineEntityDTO["type"][] = ["char", "force", "item", "place", "clue"];
+    const buckets = new Map<OutlineEntityDTO["type"], OutlineEntityDTO[]>();
+    for (const entity of allEntities) {
+      const list = buckets.get(entity.type);
+      if (list) list.push(entity);
+      else buckets.set(entity.type, [entity]);
+    }
+    return order
+      .filter((type) => buckets.has(type))
+      .map((type) => ({ type, rows: buckets.get(type) as OutlineEntityDTO[] }));
+  }, [allEntities]);
+
   const confirmDeleteEvent = (): void => {
     if (!selEventId) return;
     modal.confirm({
@@ -252,7 +271,7 @@ export default function OutlinePanel() {
     setNewName("");
   };
 
-  /** 点角色行 = 切到角色汇总并选中（设计稿 selectChar 语义） */
+  /** 点要素行 = 切到要素汇总并选中（设计稿 selectChar 语义） */
   const openEntity = (entityId: string): void => {
     setTab("cast");
     selectEntity(entityId);
@@ -273,7 +292,7 @@ export default function OutlinePanel() {
           className={tab === "cast" ? "is-on" : ""}
           onClick={() => setTab("cast")}
         >
-          角色汇总
+          要素汇总
         </Button>
         <Button
           type="text"
@@ -349,7 +368,7 @@ export default function OutlinePanel() {
 
               <div className="ol-sec">
                 <div className="ol-sec__head">
-                  <b>出场角色</b>
+                  <b>出场要素</b>
                   <span className="ol-sec__n">{selEventCasts.length}</span>
                   <span className="ol-sec__sp" />
                   <CastPicker
@@ -366,8 +385,8 @@ export default function OutlinePanel() {
                 <div className="ol-rowlist">
                   {selEventCasts.length === 0 && (
                     <div className="ol-empty">
-                      <b>还没有出场角色</b>
-                      点「＋ 添加」，同一角色可以在别的事件里再放一张
+                      <b>还没有出场要素</b>
+                      点「＋ 添加」，同一角色 / 地点可以在别的事件里再放一张
                     </div>
                   )}
                   {selEventCasts.map((cast) => {
@@ -389,7 +408,7 @@ export default function OutlinePanel() {
                         </span>
                         <span className="ol-row__c">共 {countOf(entity.id)} 处</span>
                         {/* 移除出场：hover 才露出（和卡片 chip 的 ✕ 同语义），
-                            点它不触发「看角色汇总」 */}
+                            点它不触发「看要素汇总」 */}
                         <span
                           className="ol-row__rm"
                           role="button"
@@ -424,9 +443,9 @@ export default function OutlinePanel() {
           ) : (
             <div className="ol-empty is-lg">
               <b>选一个事件</b>
-              点画布上的任意事件卡，这里显示它的出场角色与关系。
+              点画布上的任意事件卡，这里显示它的出场要素与关系。
               <br />
-              要看某个角色跨了哪些事件，点它名字。
+              要看某个要素跨了哪些事件，点它名字。
             </div>
           ))}
 
@@ -475,7 +494,7 @@ export default function OutlinePanel() {
                     multiline
                     maxLength={2000}
                     className="ol-sumcard__desc"
-                    placeholder="还没有描述。写两句这个角色是谁、想要什么。"
+                    placeholder="还没有描述。写两句它在这本书里是谁 / 是什么。"
                     onCommit={(value) => void patchEntity(selEntity.id, { body: value })}
                   />
                   <div className="ol-sumcard__alias">
@@ -525,7 +544,7 @@ export default function OutlinePanel() {
                 </div>
                 <div className="ol-rowlist">
                   {appearances.length === 0 && (
-                    <div className="ol-empty">这个角色还没被任何事件引用。</div>
+                    <div className="ol-empty">这个要素还没被任何事件引用。</div>
                   )}
                   {appearances.map((event) => {
                     const laneName = laneById.get(event.laneId ?? "")?.name || "待归类";
@@ -589,7 +608,7 @@ export default function OutlinePanel() {
                       });
                     }}
                   >
-                    删除角色
+                    删除要素
                   </Button>
                 </div>
               </>
@@ -639,29 +658,44 @@ export default function OutlinePanel() {
                 )}
 
                 <div className="ol-rowlist">
-                  {allEntities.map((entity) => {
-                    const count = countOf(entity.id);
-                    return (
-                      <button
-                        type="button"
-                        key={entity.id}
-                        className="ol-row"
-                        onClick={() => selectEntity(entity.id)}
-                      >
-                        <EntityAvatar entity={entity} size={18} />
-                        <span className="ol-row__t">{entity.name}</span>
-                        <span className="ol-row__c">
-                          {count > 0 ? `${count} 次出场` : "未使用"}
-                        </span>
-                        <span className="ol-row__go">›</span>
-                      </button>
-                    );
-                  })}
+                  {entityGroups.map((group) => (
+                    <div key={group.type} className="ol-entity-group">
+                      <div className="ol-sec__head is-sub">
+                        <i
+                          className="ol-sec__dot"
+                          style={{ background: ENTITY_TYPE_COLOR[group.type][0] }}
+                          aria-hidden
+                        />
+                        <b>{ENTITY_TYPE_LABEL[group.type]}</b>
+                        <span className="ol-sec__n">{group.rows.length}</span>
+                      </div>
+                      <div className="ol-rowlist">
+                        {group.rows.map((entity) => {
+                          const count = countOf(entity.id);
+                          return (
+                            <button
+                              type="button"
+                              key={entity.id}
+                              className="ol-row"
+                              onClick={() => selectEntity(entity.id)}
+                            >
+                              <EntityAvatar entity={entity} size={18} />
+                              <span className="ol-row__t">{entity.name}</span>
+                              <span className="ol-row__c">
+                                {count > 0 ? `${count} 次出场` : "未使用"}
+                              </span>
+                              <span className="ol-row__go">›</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
                 {entities.length > 0 && (
                   <div className="ol-empty">
-                    点任意角色看它跨了哪些事件。
+                    点任意要素看它跨了哪些事件。
                     <br />
                     画布上每个事件旁都可以放一张同名卡，右侧负责汇总。
                   </div>

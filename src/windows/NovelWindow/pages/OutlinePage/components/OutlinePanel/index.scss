@@ -257,6 +257,18 @@
   flex: 1;
 }
 
+/* ── 要素分组的组头（要素汇总按类型分节） ── */
+.ol-sec__head.is-sub {
+  margin: 14px 0 6px;
+}
+
+.ol-sec__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
 /* ── 行（.row） ── */
 .ol-rowlist {
   display: flex;

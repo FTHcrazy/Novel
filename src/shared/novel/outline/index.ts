@@ -6,3 +6,5 @@ export * from "./links";
 export * from "./chips";
 export * from "./search";
 export * from "./zone-shape";
+export * from "./work-sync";
+export * from "./lane-name";

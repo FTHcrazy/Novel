@@ -12,6 +12,7 @@ import type {
   ElectronAPI,
   OutlineBundleDTO,
   OutlineCastDTO,
+  OutlineCharacterSyncResultDTO,
   OutlineEntityDTO,
   OutlineEraDTO,
   OutlineEventDTO,
@@ -92,7 +93,7 @@ export function parseOutlineLoadPayload(
     parsed = JSON.parse(raw);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`大纲装载失败：返回数据损坏（${reason}）`);
+    throw new Error(`大纲装载失败：返回数据损坏（${reason}）`, { cause: error });
   }
   if (parsed === null) return null;
   if (!isOutlineBundle(parsed)) {
@@ -185,6 +186,35 @@ export async function bindOutlineWork(
   genre: string | null,
 ): Promise<string | null> {
   return api().bindWork(projectId, name, genre);
+}
+
+/** 作品先行：还没绑定任何大纲的作品（绑定已有作品的候选列表） */
+export async function fetchUnboundWorks(): Promise<Array<{ id: string; name: string }>> {
+  return (await api().unboundWorks()) ?? [];
+}
+
+/** 草稿大纲绑定已有作品；失败（该书已被另一份大纲绑定）返回 false */
+export async function bindOutlineToExistingWork(
+  projectId: string,
+  workId: string,
+): Promise<boolean> {
+  return api().bindExistingWork(projectId, workId);
+}
+
+/** 作品角色要素镜像进大纲实体表（绑定成功后 / 每次装载时调用）；失败返回 null */
+export async function syncOutlineWorkCharacters(
+  projectId: string,
+): Promise<OutlineCharacterSyncResultDTO | null> {
+  return (await api().syncWorkCharacters(projectId)) as OutlineCharacterSyncResultDTO | null;
+}
+
+/** 要素 id 在大纲里的引用反查（右栏删除确认前的提示数据） */
+export async function fetchOutlineEntityCastRefs(
+  entityId: string,
+): Promise<{ events: number; casts: number; linked: boolean }> {
+  return (
+    (await api().entityCastRefs(entityId)) ?? { events: 0, casts: 0, linked: false }
+  );
 }
 
 /** 章节拍入 / 取消拍入（eventId null = 取消） */

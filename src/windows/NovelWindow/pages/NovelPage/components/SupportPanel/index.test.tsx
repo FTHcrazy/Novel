@@ -165,7 +165,7 @@ describe("SupportPanel：tab 数量徽标", () => {
     summary: "",
   } as unknown as Parameters<typeof SupportPanel>[0]["entities"][number];
 
-  it("要素 tab 带徽标数量，与大纲 / 灵感同口径", () => {
+  it("要素 tab 带徽标数量，与伏笔 / 灵感同口径", () => {
     const { container } = render(
       <SupportPanel {...buildProps({ entities: [entity] })} />,
     );

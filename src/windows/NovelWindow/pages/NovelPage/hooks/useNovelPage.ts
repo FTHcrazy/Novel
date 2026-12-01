@@ -42,6 +42,7 @@ import {
   saveLastPosition,
   undoSummaryBatch,
 } from "../services/novel-service";
+import { fetchOutlineEntityCastRefs } from "../services/outline-service";
 import { quickAddPackItem } from "@/shared/components/CharacterPack/services/pack-service";
 import {
   exportPhaseText,
@@ -2715,14 +2716,37 @@ export function useNovelPage() {
    * 文案必须写清「可恢复」——回收站不收要素曾是这张卡的缺口，用户按下去
    * 只能靠猜。删除后立即收起详情：继续停在已删除的卡上，下一次编辑会把它
    * 当作在架数据重新写回（`saveEntity` 是 upsert，会把 deleted_at 留着但内容已改）。
+   *
+   * 大纲联动提示：绑定过大纲的作品，其角色要素会镜像进大纲实体表（同一 id）。
+   * 确认框弹出前反查一次大纲引用：被大纲事件引用 / 大纲里还有镜像实体时，
+   * 在确认文案里点明「大纲那份不会跟着删」，避免作者误以为会级联清理。
+   * 反查失败静默降级为普通确认——删除本身不该被一次查询卡死。
    */
   const handleDeleteEntity = useCallback(
-    (entityId: string): void => {
+    async (entityId: string): Promise<void> => {
       const target = data.entities.find((entity) => entity.id === entityId);
       if (!target) return;
+      let refs: { events: number; casts: number; linked: boolean } = {
+        events: 0,
+        casts: 0,
+        linked: false,
+      };
+      try {
+        refs = await fetchOutlineEntityCastRefs(entityId);
+      } catch {
+        // 查询失败只少一条提示，不阻塞删除
+      }
+      const outlineNote =
+        refs.events > 0
+          ? `注意：这个要素已同步到大纲，被 ${refs.events} 个大纲事件引用；删除后大纲中的角色卡与出场记录会保留，但不再与作品同步。`
+          : refs.linked
+            ? "注意：这个要素已同步到大纲，大纲里还留有一份角色卡；删除后大纲那份会保留，但不再与作品同步。"
+            : "";
       modal.confirm({
         title: `删除「${target.name}」？`,
-        content: "卡片会移入回收站，30 天内可恢复；别名、关联与境界绑定都会保留。",
+        content: outlineNote
+          ? `卡片会移入回收站，30 天内可恢复；别名、关联与境界绑定都会保留。\n${outlineNote}`
+          : "卡片会移入回收站，30 天内可恢复；别名、关联与境界绑定都会保留。",
         okText: "删除",
         okButtonProps: { danger: true },
         cancelText: "取消",

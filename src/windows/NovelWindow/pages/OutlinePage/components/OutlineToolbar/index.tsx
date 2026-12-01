@@ -1,10 +1,10 @@
 /**
- * 工具条（§7.1）：左「切换器（草稿组/作品大纲组/新建）+ 草稿徽章 + 由此创建
- * 作品」，中「时间轴/大纲 + 方向」，右「检索 + 一键整理 + 新事件」。
+ * 工具条（§7.1）：左「切换器（草稿组/作品大纲组/新建）+ 草稿徽章 + 绑定作品
+ * （由此建书 / 绑定已有作品双模式）」，中「时间轴/大纲 + 方向」，右「检索 + 一键整理 + 新事件」。
  * 组件库优先（AGENTS §6.1.2）：下拉 = Dropdown、按钮 = Button、分段 = Segmented。
  */
 import { useEffect, useMemo, useState } from "react";
-import { App, Button, Dropdown, Input, Modal, Segmented, Tooltip } from "antd";
+import { App, Button, Dropdown, Input, Modal, Segmented, Select, Tooltip } from "antd";
 import {
   ArrowLeftOutlined,
   PlusOutlined,
@@ -21,7 +21,10 @@ import {
   type OutlineDir,
   type OutlineMode,
 } from "../../store/useOutlineStore";
-import { fetchOutlineProjects } from "../../../NovelPage/services/outline-service";
+import {
+  fetchOutlineProjects,
+  fetchUnboundWorks,
+} from "../../../NovelPage/services/outline-service";
 import type { OutlineProjectDTO } from "@/shared/types/electron";
 import { openRenameDialog } from "../RenameDialog/openRename";
 import "./index.scss";
@@ -61,6 +64,7 @@ export default function OutlineToolbar({
   const addEvent = useOutlineStore((s) => s.addEvent);
   const tidy = useOutlineStore((s) => s.tidy);
   const bindWork = useOutlineStore((s) => s.bindWork);
+  const bindExistingWork = useOutlineStore((s) => s.bindExistingWork);
 
   const [projects, setProjects] = useState<OutlineProjectList>({
     drafts: [],
@@ -69,6 +73,10 @@ export default function OutlineToolbar({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [bindOpen, setBindOpen] = useState(false);
   const [bindName, setBindName] = useState("");
+  /** 绑定双模式：「create」由此建书 / 「existing」绑定已有作品（作品先行） */
+  const [bindMode, setBindMode] = useState<"create" | "existing">("create");
+  const [unboundWorks, setUnboundWorks] = useState<Array<{ id: string; name: string }>>([]);
+  const [bindTarget, setBindTarget] = useState<string | null>(null);
 
   // 切换器面板打开时拉一次项目列表（草稿按最近编辑序，§7.1）
   useEffect(() => {
@@ -84,7 +92,7 @@ export default function OutlineToolbar({
     for (const cast of casts) {
       if (eventIds.has(cast.eventId)) chars.add(cast.entityId);
     }
-    return `事件 ${events.length} · 角色 ${chars.size} · 时间线 ${lanes.length}`;
+    return `事件 ${events.length} · 要素 ${chars.size} · 时间线 ${lanes.length}`;
   }, [events, casts, lanes]);
 
   const isDraft = project !== null && project.workId === null;
@@ -214,16 +222,22 @@ export default function OutlineToolbar({
         </Button>
       </Dropdown>
       {isDraft && (
-        <Tooltip title="按此大纲创建作品并绑定（单事务，一作品一份大纲）">
+        <Tooltip title="绑定到新作品，或绑定到已有作品（一作品一份大纲）">
           {/* 大纲已有名字 → 预填书名；未命名 → 空，创建后书名自动回填大纲名 */}
           <Button
             className="ol-toolbar__bind"
             onClick={() => {
+              setBindMode("create");
               setBindName(project?.name?.trim() ? project.name : "");
+              setBindTarget(null);
               setBindOpen(true);
+              // 绑定已有作品的候选：还没绑定任何大纲的书（作品先行场景）
+              fetchUnboundWorks()
+                .then(setUnboundWorks)
+                .catch(() => setUnboundWorks([]));
             }}
           >
-            由此创建作品
+            绑定作品
           </Button>
         </Tooltip>
       )}
@@ -311,14 +325,24 @@ export default function OutlineToolbar({
         新事件
       </Button>
 
-      {/* 由此创建作品（§7.1：书名必填 / 题材可跳过；成功留在工作台作品态） */}
+      {/* 绑定作品（§7.1）：双模式——由此建书 / 绑定已有作品（作品先行） */}
       <Modal
-        title="由此大纲创建作品"
+        title="绑定作品"
         open={bindOpen}
-        okText="创建并绑定"
+        okText={bindMode === "create" ? "创建并绑定" : "绑定"}
         cancelText="取消"
         onCancel={() => setBindOpen(false)}
         onOk={async () => {
+          if (bindMode === "existing") {
+            const target = unboundWorks.find((item) => item.id === bindTarget);
+            if (!target) {
+              void message.warning("请选择要绑定的作品");
+              return;
+            }
+            const ok = await bindExistingWork(target.id, target.name);
+            if (ok) setBindOpen(false);
+            return;
+          }
           const name = bindName.trim();
           if (!name) {
             void message.warning("书名必填");
@@ -338,13 +362,46 @@ export default function OutlineToolbar({
           }
         }}
       >
-        <Input
-          placeholder="书名（必填）"
-          value={bindName}
-          maxLength={60}
-          onChange={(event) => setBindName(event.target.value)}
+        <Segmented
+          block
+          value={bindMode}
+          onChange={(value) => setBindMode(value as "create" | "existing")}
+          options={[
+            { label: "创建新作品", value: "create" },
+            { label: "绑定已有作品", value: "existing" },
+          ]}
         />
-        <p className="ol-toolbar__bindtip">题材可跳过，之后随时在书架补。</p>
+        {bindMode === "create" ? (
+          <>
+            <Input
+              style={{ marginTop: 12 }}
+              placeholder="书名（必填）"
+              value={bindName}
+              maxLength={60}
+              onChange={(event) => setBindName(event.target.value)}
+            />
+            <p className="ol-toolbar__bindtip">题材可跳过，之后随时在书架补。</p>
+          </>
+        ) : (
+          <div style={{ marginTop: 12 }}>
+            {unboundWorks.length > 0 ? (
+              <Select
+                style={{ width: "100%" }}
+                placeholder="选择要绑定的作品"
+                value={bindTarget}
+                onChange={(value) => setBindTarget(value)}
+                options={unboundWorks.map((item) => ({
+                  value: item.id,
+                  label: item.name || "未命名作品",
+                }))}
+              />
+            ) : (
+              <p className="ol-toolbar__bindtip">
+                没有可绑定的作品：还没有作品，或所有作品都已绑定过大纲（一作品一份大纲）。
+              </p>
+            )}
+          </div>
+        )}
       </Modal>
     </header>
   );

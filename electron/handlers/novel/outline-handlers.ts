@@ -21,6 +21,7 @@
 import { ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import { toOutlineIpcJson } from "./outline-ipc-payload";
+import { planCharacterSync } from "../../../src/shared/novel/outline/work-sync";
 import {
   novelAll as dbAll,
   novelGet as dbGet,
@@ -1060,6 +1061,214 @@ export function registerOutlineHandlers(): void {
         });
         return null;
       }
+    },
+  );
+
+  /* ── 绑定已有作品（作品先行场景：先建书、后写大纲，缺绑定入口）── */
+
+  /** 绑定候选：还没绑定任何大纲的作品（含未删除过滤，绑定过的不进列表） */
+  ipcMain.handle("novel-outline-unbound-works", () => {
+    const rows = dbAll(
+      `SELECT w.id, w.name FROM novel_works w
+         LEFT JOIN novel_outline_projects p
+           ON p.work_id = w.id AND p.deleted_at IS NULL
+        WHERE w.deleted_at IS NULL AND p.id IS NULL
+        ORDER BY w.created_at DESC`,
+    ) as Array<{ id: string; name: string }>;
+    return rows;
+  });
+
+  ipcMain.handle(
+    "novel-outline-bind-existing-work",
+    (_event, projectId: string, workId: string): boolean => {
+      const project = getProjectRow(projectId);
+      if (!project) return false;
+      if (project.work_id) return true; // 已绑定：幂等成功
+      const db = getDb();
+      const work = dbGet(
+        "SELECT id FROM novel_works WHERE id = ? AND deleted_at IS NULL",
+        [workId],
+      ) as { id: string } | undefined;
+      if (!work) return false;
+      const now = Date.now();
+      try {
+        const apply = db.transaction((): void => {
+          db.prepare(
+            "UPDATE novel_outline_projects SET work_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND work_id IS NULL",
+          ).run(workId, now, projectId);
+        });
+        apply();
+        return true;
+      } catch (error) {
+        // UNIQUE(project.work_id) 冲突（该书已被另一份大纲绑定）→ 回滚
+        log("warn", "main", "outline-handlers", "大纲绑定已有作品失败（事务已回滚）", {
+          projectId,
+          workId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      }
+    },
+  );
+
+  /* ── 作品要素 → 大纲实体同步（绑定已有作品链路的另一半）────────── */
+
+  /**
+   * 参与同步的作品要素类型白名单：内置四类全放行（v10「要素汇总」——
+   * 角色 / 地点 / 势力 / 物品都进大纲当出场实体）；境界体系（level_system）
+   * 与用户自建类型在大纲实体五槽类型里没有对应槽位，暂不同步。
+   * 类型映射见 work-sync.ts 的 WORK_TYPE_TO_OUTLINE。
+   */
+  const SYNC_WORK_TYPES = new Set(["character", "location", "faction", "item"]);
+
+  /** JSON 字符串数组安全解码（novel_entities.aliases 是 JSON 数组） */
+  function parseStringArray(value: string | null): string[] {
+    if (!value) return [];
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is string => typeof item === "string");
+    } catch {
+      return [];
+    }
+  }
+
+  function loadEntityDtos(projectId: string): OutlineEntityDTO[] {
+    return (
+      dbAll(
+        "SELECT * FROM novel_outline_entities WHERE project_id = ? ORDER BY created_at",
+        [projectId],
+      ) as OutlineEntityRow[]
+    ).map(mapEntity);
+  }
+
+  /**
+   * 把绑定作品的角色要素镜像进大纲实体表（幂等 upsert，判定在共享纯函数
+   * planCharacterSync 里）。绑定已有作品成功后、以及每次重新装载已绑定
+   * 作品的大纲时由渲染层调用——作品的要素卡是事实源，改名 / 改简介要
+   * 流进大纲；大纲侧多出来的实体（手建 / 已删角色的存档）不动。
+   *
+   * 返回写入计数 + 同步后的实体全量：渲染层直接用它对齐内存，不用再 load。
+   */
+  ipcMain.handle(
+    "novel-outline-sync-work-characters",
+    (_event, projectId: string): {
+      inserted: number;
+      updated: number;
+      entities: OutlineEntityDTO[];
+    } | null => {
+      if (!isNovelDbReady()) return null;
+      const project = getProjectRow(projectId);
+      if (!project || !project.work_id) return null;
+      const rows = dbAll(
+        `SELECT id, type, name, aliases, summary, content FROM novel_entities
+          WHERE work_id = ? AND deleted_at IS NULL
+          ORDER BY sort`,
+        [project.work_id],
+      ) as Array<{
+        id: string;
+        type: string;
+        name: string;
+        aliases: string;
+        summary: string;
+        content: string;
+      }>;
+      const sources = rows
+        .filter((row) => SYNC_WORK_TYPES.has(row.type))
+        .map((row) => ({
+          id: row.id,
+          type: row.type,
+          name: row.name,
+          aliases: parseStringArray(row.aliases),
+          summary: row.summary,
+          content: row.content,
+        }));
+      const existing = (
+        dbAll(
+          "SELECT id, type, name, aliases, body, color_slot FROM novel_outline_entities WHERE project_id = ?",
+          [projectId],
+        ) as Array<{
+          id: string;
+          type: string;
+          name: string;
+          aliases: string;
+          body: string;
+          color_slot: string;
+        }>
+      ).map((row) => ({
+        id: row.id,
+        type: row.type,
+        name: row.name,
+        aliases: row.aliases,
+        body: row.body,
+        colorSlot: row.color_slot,
+      }));
+      const plan = planCharacterSync(existing, sources);
+      if (plan.length > 0) {
+        const db = getDb();
+        const now = Date.now();
+        try {
+          const apply = db.transaction((): void => {
+            for (const { entity, isNew } of plan) {
+              if (isNew) {
+                db.prepare(
+                  `INSERT INTO novel_outline_entities
+                    (id, project_id, type, name, aliases, body, color_slot, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ).run(entity.id, projectId, entity.type, entity.name, entity.aliases, entity.body, entity.colorSlot, now, now);
+              } else {
+                db.prepare(
+                  `UPDATE novel_outline_entities
+                      SET type = ?, name = ?, aliases = ?, body = ?, color_slot = ?, updated_at = ?
+                    WHERE id = ? AND project_id = ?`,
+                ).run(entity.type, entity.name, entity.aliases, entity.body, entity.colorSlot, now, entity.id, projectId);
+              }
+            }
+          });
+          apply();
+        } catch (error) {
+          log("warn", "main", "outline-handlers", "作品角色同步进大纲失败", {
+            projectId,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        }
+      }
+      const inserted = plan.filter((row) => row.isNew).length;
+      return {
+        inserted,
+        updated: plan.length - inserted,
+        entities: loadEntityDtos(projectId),
+      };
+    },
+  );
+
+  /**
+   * 反查：某要素 id 在大纲里的引用情况（作品右栏删除确认前的提示数据）。
+   * 同步建立的大纲实体与作品要素共用同一个 id，主键直查即可定位；
+   * linked = 大纲里还留着一份镜像实体（哪怕还没有任何出场）。
+   */
+  ipcMain.handle(
+    "novel-outline-entity-cast-refs",
+    (_event, entityId: string): { events: number; casts: number; linked: boolean } => {
+      if (!entityId || !isNovelDbReady()) return { events: 0, casts: 0, linked: false };
+      const refs = dbGet(
+        `SELECT COUNT(*) AS casts, COUNT(DISTINCT event_id) AS events
+           FROM novel_outline_casts WHERE entity_id = ?`,
+        [entityId],
+      ) as { casts: number; events: number } | undefined;
+      const linked =
+        dbGet(
+          `SELECT 1 AS hit FROM novel_outline_entities e
+             JOIN novel_outline_projects p ON p.id = e.project_id
+            WHERE e.id = ? AND p.deleted_at IS NULL`,
+          [entityId],
+        ) !== undefined;
+      return {
+        events: Number(refs?.events ?? 0),
+        casts: Number(refs?.casts ?? 0),
+        linked,
+      };
     },
   );
 

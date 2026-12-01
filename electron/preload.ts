@@ -561,6 +561,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
     /** 「由此大纲创建作品」：单事务建书 + 绑定；返回新作品 id，失败（UNIQUE 冲突）返回 null */
     bindWork: (projectId: string, name: string, genre: string | null) =>
       trackedInvoke('novel-outline-bind-work', projectId, name, genre) as Promise<string | null>,
+    /** 作品先行：还没绑定任何大纲的作品（绑定已有作品的候选列表） */
+    unboundWorks: () =>
+      trackedInvoke('novel-outline-unbound-works') as Promise<Array<{ id: string; name: string }>>,
+    /** 草稿大纲绑定已有作品；失败（该书已被另一份大纲绑定）返回 false */
+    bindExistingWork: (projectId: string, workId: string) =>
+      trackedInvoke('novel-outline-bind-existing-work', projectId, workId) as Promise<boolean>,
+    /** 作品角色要素镜像进大纲实体表（幂等）；返回写入计数 + 同步后的实体全量 */
+    syncWorkCharacters: (projectId: string) =>
+      trackedInvoke('novel-outline-sync-work-characters', projectId) as Promise<{
+        inserted: number;
+        updated: number;
+        entities: unknown;
+      } | null>,
+    /** 要素 id 在大纲里的引用反查（右栏删除确认前的提示数据） */
+    entityCastRefs: (entityId: string) =>
+      trackedInvoke('novel-outline-entity-cast-refs', entityId) as Promise<{
+        events: number;
+        casts: number;
+        linked: boolean;
+      }>,
     /** 章节拍入 / 取消拍入（eventId null = 取消） */
     chapterLink: (chapterId: string, eventId: string | null) =>
       trackedInvoke('novel-outline-chapter-link', chapterId, eventId) as Promise<boolean>,

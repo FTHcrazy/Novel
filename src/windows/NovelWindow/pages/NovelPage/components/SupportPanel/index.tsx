@@ -145,7 +145,7 @@ interface SupportPanelProps {
    */
   extractActions: ExtractActions;
   /**
-   * R-AI-11：大纲 Tab 里「选中章 → 给我几个走向」的入口。
+   * R-AI-11：伏笔 Tab 里「选中章 → 给我几个走向」的入口。
    *
    * 只传 chapterId：标题与梗概在大纲行里才有（页面层按 id 取即可），
    * 面板不重复拼一份上下文——否则两处各写一遍口径迟早不一致。
@@ -167,7 +167,7 @@ interface TabMeta {
 }
 
 const TABS: TabMeta[] = [
-  { key: "outline", label: "大纲", icon: <UnorderedListOutlined /> },
+  { key: "outline", label: "伏笔", icon: <UnorderedListOutlined /> },
   { key: "entity", label: "要素", icon: <AppstoreOutlined /> },
   { key: "note", label: "灵感", icon: <BulbOutlined /> },
   { key: "search", label: "检索", icon: <SearchOutlined /> },
@@ -405,7 +405,7 @@ export default function SupportPanel({
     switch (namedActive) {
       case "outline":
         return {
-          title: "大纲",
+          title: "伏笔",
           meta: `${counts.volumes} 卷 · ${counts.chapters} 章 · ${counts.openForeshadows} 条待回收`,
           action: {
             label: "＋ 伏笔",
@@ -673,7 +673,7 @@ export default function SupportPanel({
           }}
           options={TABS.map((tab) => {
             // tab 角标计数：0 时 antd Badge 自己就不渲染角标（不是我们的分支）。
-            // 「要素」与大纲 / 灵感同一口径 —— 四个 tab 里只有检索没有数量语义。
+            // 「要素」与伏笔 / 灵感同一口径 —— 四个 tab 里只有检索没有数量语义。
             const badgeCount =
               tab.key === "outline"
                 ? counts.openForeshadows

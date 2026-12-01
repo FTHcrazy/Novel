@@ -1,9 +1,10 @@
 /**
- * 右栏版式守卫（§7.1）：事件 tab 与角色汇总按 v9 原型排版。
+ * 右栏版式守卫（§7.1）：事件 tab 与要素汇总按 v9 原型排版。
  *
  * 断言的是「结构契约」而不是像素：
  * 1. 事件 tab：标题在 .p-title 位、标签组是 tag、出场行 = 圆头像 + 共 N 处 + ›；
- * 2. 角色汇总：未选中时是「全部实体」列表（按出场数降序），点行进入汇总卡；
+ * 2. 要素汇总：未选中时是「全部实体」**按类型分组**列表（组内按出场数降序），
+ *    点行进入汇总卡；
  * 3. 出场行的头像与卡片 chip / 选人浮层共用 .ol-av（此前是方块，因为 class 名与
  *    样式对不上——.ol-ev__av 从来没有对应规则）。
  */
@@ -66,9 +67,13 @@ const event = (id: string, slot: number, title: string): OutlineEventDTO => ({
   starred: false,
 });
 
-const entity = (id: string, name: string): OutlineEntityDTO => ({
+const entity = (
+  id: string,
+  name: string,
+  type: OutlineEntityDTO["type"] = "char",
+): OutlineEntityDTO => ({
   id,
-  type: "char",
+  type,
   name,
   aliases: "",
   body: "",
@@ -108,12 +113,12 @@ describe("右栏：事件 tab", () => {
   beforeEach(seed);
   afterEach(cleanup);
 
-  it("标题 / 标签组 / 出场角色行按设计稿结构渲染", () => {
+  it("标题 / 标签组 / 出场要素行按设计稿结构渲染", () => {
     renderPanel();
     // 标签组：泳道·第 N 格 / N 个出场
     expect(screen.getByText("主线 · 第 1 格")).toBeTruthy();
     expect(screen.getByText("2 个出场")).toBeTruthy();
-    expect(screen.getByText("出场角色")).toBeTruthy();
+    expect(screen.getByText("出场要素")).toBeTruthy();
 
     // 出场行：原生 button + 圆头像 + 「共 N 处」+ 尾巴 ›
     const rows = document.querySelectorAll(".ol-rowlist .ol-row");
@@ -135,13 +140,13 @@ describe("右栏：事件 tab", () => {
   });
 });
 
-describe("右栏：角色汇总", () => {
+describe("右栏：要素汇总", () => {
   beforeEach(seed);
   afterEach(cleanup);
 
-  it("未选中先给全部实体，按出场数降序", () => {
+  it("未选中先给全部实体，按类型分组、组内按出场数降序", () => {
     renderPanel();
-    fireEvent.click(screen.getByText("角色汇总"));
+    fireEvent.click(screen.getByText("要素汇总"));
     expect(screen.getByText("全部实体")).toBeTruthy();
     const rows = Array.from(document.querySelectorAll(".ol-rowlist .ol-row")).map(
       (row) => row.textContent ?? "",
@@ -152,10 +157,41 @@ describe("右栏：角色汇总", () => {
     expect(rows[rows.length - 1]).toContain("未使用");
   });
 
-  it("选中角色后给汇总卡 + 出现在 + 没出场的实体，可回到全部实体", () => {
+  it("多类型实体按 角色/势力/物品/地点/线索 固定序分组，组头带类型名与计数", () => {
+    resetOutlineStore();
+    useOutlineStore.setState({
+      project,
+      lanes: [lane],
+      events: [],
+      entities: [
+        entity("n-p", "北境", "place"),
+        entity("n-c", "沈砚"),
+        entity("n-f", "天枢宗", "force"),
+        entity("n-i", "断水剑", "item"),
+      ],
+      casts: [],
+      selEventId: null,
+    });
+    renderPanel();
+    fireEvent.click(screen.getByText("要素汇总"));
+
+    const heads = Array.from(
+      document.querySelectorAll(".ol-entity-group > .ol-sec__head"),
+    ).map((head) => head.textContent ?? "");
+    expect(heads).toEqual(["角色1", "势力1", "物品1", "地点1"]);
+
+    const firstGroupRows = Array.from(
+      document.querySelectorAll(".ol-entity-group")[0].querySelectorAll(".ol-row"),
+    ).map((row) => row.textContent ?? "");
+    expect(firstGroupRows).toHaveLength(1);
+    expect(firstGroupRows[0]).toContain("沈砚");
+    expect(firstGroupRows[0]).toContain("未使用");
+  });
+
+  it("选中要素后给汇总卡 + 出现在 + 没出场的实体，可回到全部实体", () => {
     renderPanel();
     useOutlineStore.getState().selectEntity("n1");
-    fireEvent.click(screen.getByText("角色汇总"));
+    fireEvent.click(screen.getByText("要素汇总"));
 
     expect(document.querySelector(".ol-sumcard")).not.toBeNull();
     expect(screen.getByText("出现在")).toBeTruthy();
