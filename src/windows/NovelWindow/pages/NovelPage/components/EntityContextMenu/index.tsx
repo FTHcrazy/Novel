@@ -8,6 +8,7 @@ import {
   ImportOutlined,
   RetweetOutlined,
   SoundOutlined,
+  SplitCellsOutlined,
 } from "@ant-design/icons";
 import { MARK_TYPE_OPTIONS } from "../../novel-config";
 import { useEntityTypeMeta } from "../../hooks/entity-types-context";
@@ -33,8 +34,19 @@ interface EntityContextMenuProps {
   /** 相对 .nv-page__stage 的鼠标坐标（落位由本组件按实测尺寸自行夹取） */
   x: number;
   y: number;
-  /** 选中的正文文本 */
+  /** 选中的正文文本；空串 = 没选区（只出「在此处拆章」） */
   text: string;
+  /** 右键落点在文档里的偏移（拆章按它切，不按光标） */
+  pos: number;
+  /** 在此处拆章：光标前留本章，光标后另起一章 */
+  onSplit: (pos: number) => void;
+  /**
+   * 阅读模式：拆章会改正文，阅读态下不提供这一项。
+   *
+   * 其余菜单项（润色 / 建卡 / 记入行囊）保留 —— 它们要么只读数据、要么
+   * 走独立预览确认，阅读时顺手记一笔不该被禁掉。
+   */
+  readOnly?: boolean;
   /** 把选中文本记入行囊物品栏（REQ-027）；面板没开也生效 */
   onAddToPack: () => void;
   /** 新建资料卡（类型由菜单项决定） */
@@ -81,6 +93,9 @@ export default function EntityContextMenu({
   x,
   y,
   text,
+  pos,
+  onSplit,
+  readOnly = false,
   onAddToPack,
   onMark,
   onPolish,
@@ -93,11 +108,15 @@ export default function EntityContextMenu({
   const { metaOf } = useEntityTypeMeta();
   const menuRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<Placement | null>(null);
+  /** 没选字时菜单只剩「拆章」这一块，其余（AI / 行囊 / 建卡）都依赖选区 */
+  const hasSelection = text.trim().length > 0;
 
   // 首帧先按鼠标坐标落位，再由 layout effect 量完改写成 final 坐标：
   // layout effect 在浏览器绘制前执行，改状态触发的重渲染同步完成，不会闪一下。
   // `aiVisible` 必须在依赖里：AI 块整块消失会让菜单矮掉一大截（甚至不必翻到
   // 光标上方了），菜单开着时开关被另一个窗口改掉，落位要跟着重算。
+  // `aiVisible` 与 `hasSelection` 都必须在依赖里：AI 块整块消失会让菜单矮掉
+  // 一大截（甚至不必翻到光标上方了），落位要跟着重算。
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
@@ -116,7 +135,7 @@ export default function EntityContextMenu({
         stage,
       }),
     );
-  }, [x, y, aiVisible]);
+  }, [x, y, aiVisible, hasSelection, readOnly]);
 
   return (
     <>
@@ -133,15 +152,37 @@ export default function EntityContextMenu({
         role="menu"
       >
         <p className="nv-ctxmenu__selection" title={text}>
-          {truncate(text, 16)}
+          {hasSelection ? truncate(text, 16) : "未选中文字"}
         </p>
+
+        {/* 章节操作：**不依赖选区**，所以排在所有选区类操作之前。
+            「在此处拆章」按右键落点切，而不是按光标 —— 作者点哪儿就是想从哪儿分。
+            阅读模式下不出现：那是在改数据，不是在读书。 */}
+        {readOnly ? null : (
+          <>
+            <p className="nv-ctxmenu__label">章节</p>
+            <div className="nv-ctxmenu__types">
+              <Button
+                role="menuitem"
+                className="nv-ctxmenu__item"
+                onClick={() => onSplit(pos)}
+                title="从这里把本章切成两章：后面的内容另起一章，新章紧跟在本章之后"
+              >
+                <SplitCellsOutlined className="nv-ctxmenu__go" />
+                在此处拆章
+              </Button>
+            </div>
+          </>
+        )}
 
         {/* AI 文本变换（R-AI-03 + R-AI-06）排在最前：划词最高频意图是改文字，
             润色单列，五种变换分列，一次点击进入预览。
             REQ-063：`aiVisible=false`（AI 总开关关掉 / 本版本没有 AI 通道）时
             整块连标签一起不渲染 —— 留一排灰按钮等于告诉用户「这里本来有 AI」，
-            而他要的是「这里没有 AI」。 */}
-        {aiVisible ? (
+            而他要的是「这里没有 AI」。
+            `hasSelection=false` 时同样整块不渲染：没有选中的文字，这些动作
+            一个都做不了，留着只是占地方的灰按钮。 */}
+        {aiVisible && hasSelection ? (
           <>
             <p className="nv-ctxmenu__label">文本变换</p>
             <div className="nv-ctxmenu__types">
@@ -179,46 +220,55 @@ export default function EntityContextMenu({
         ) : null}
 
         {/* 快捷记账（REQ-027）：一次点击就完成，没有二级选择，
-            与下面「先选类型再新建」的层级结构明显不同 */}
-        <p className="nv-ctxmenu__label">记入行囊</p>
-        <div className="nv-ctxmenu__types">
-          <Button
-            role="menuitem"
-            className="nv-ctxmenu__item"
-            onClick={onAddToPack}
-            title="把这件东西记进物品栏，来源章节自动填当前章"
-          >
-            <ImportOutlined className="nv-ctxmenu__go" />
-            记入背包
-          </Button>
-        </div>
-
-        <p className="nv-ctxmenu__label">新建资料卡</p>
-        <div className="nv-ctxmenu__types">
-          {MARK_TYPE_OPTIONS.map((type) => {
-            const meta = metaOf(type);
-            return (
+            与下面「先选类型再新建」的层级结构明显不同。
+            记的是「选中文字」，没选区就没有可记的东西 —— 整块隐藏。 */}
+        {hasSelection ? (
+          <>
+            <p className="nv-ctxmenu__label">记入行囊</p>
+            <div className="nv-ctxmenu__types">
               <Button
-                key={type}
                 role="menuitem"
                 className="nv-ctxmenu__item"
-                style={{ color: meta.color }}
-                onClick={() => onMark(type)}
+                onClick={onAddToPack}
+                title="把这件东西记进物品栏，来源章节自动填当前章"
               >
-                <span
-                  className="nv-ctxmenu__dot"
-                  style={{ background: meta.color }}
-                />
-                {meta.label}
+                <ImportOutlined className="nv-ctxmenu__go" />
+                记入背包
               </Button>
-            );
-          })}
-        </div>
+            </div>
 
-        {/* O-17：快捷键可发现性——键盘用户也能知道选区 Enter 能开卡 */}
-        <p className="nv-ctxmenu__shortcut">
-          <span className="nv-ctxmenu__kbd">Enter</span> 选中要素名查看卡片
-        </p>
+            <p className="nv-ctxmenu__label">新建资料卡</p>
+            <div className="nv-ctxmenu__types">
+              {MARK_TYPE_OPTIONS.map((type) => {
+                const meta = metaOf(type);
+                return (
+                  <Button
+                    key={type}
+                    role="menuitem"
+                    className="nv-ctxmenu__item"
+                    style={{ color: meta.color }}
+                    onClick={() => onMark(type)}
+                  >
+                    <span
+                      className="nv-ctxmenu__dot"
+                      style={{ background: meta.color }}
+                    />
+                    {meta.label}
+                  </Button>
+                );
+              })}
+            </div>
+
+            {/* O-17：快捷键可发现性——键盘用户也能知道选区 Enter 能开卡 */}
+            <p className="nv-ctxmenu__shortcut">
+              <span className="nv-ctxmenu__kbd">Enter</span> 选中要素名查看卡片
+            </p>
+          </>
+        ) : (
+          <p className="nv-ctxmenu__shortcut">
+            选中文字后可在这里做润色、建卡或记入行囊
+          </p>
+        )}
       </div>
     </>
   );

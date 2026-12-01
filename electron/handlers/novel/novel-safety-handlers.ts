@@ -11,9 +11,15 @@
  *   novel-backup-export   打包 novel.db + manifest，弹保存框写盘
  *   novel-backup-pick     选包 + 校验清单，返回规模摘要（恢复前让用户看清代价）
  *   novel-backup-restore  覆盖整库（先留底 .before-restore-*，失败自动回滚）
+ *   novel-backup-auto-list    已落盘的自动备份（启动 / 退出各留一份，滚动保留）
+ *   novel-backup-auto-create  立刻补一份自动备份（「现在存一份」按钮）
  *   novel-work-trash      删除兜底：作品移入回收站（软删除，只打 deleted_at）
  *   novel-trash-list      回收站列表（作品 / 卷 / 章三类，含规模与剩余天数）
  *   novel-trash-restore   从回收站恢复（按 kind 分派，子数据从未被删）
+ *
+ * 自动备份**不单开恢复通道**：包结构与手动导出一致，恢复仍走
+ * `novel-backup-restore`（列表项把绝对路径回传即可），少一条高危通道少一份
+ * 「两套恢复逻辑不一致」的风险。
  *
  * ⚠️ 卷 / 章的「移入回收站」不在这两个通道里：它们的日常删除入口
  * （`novel-chapter-delete` / `novel-volume-delete`）本身就实现成了软删除，
@@ -42,17 +48,23 @@ import {
 } from "../../novel/novel-db";
 import { windowManager } from "../../core/window/windowManager";
 import {
+  collectLiveCounts,
+  createAutoBackup,
+  getAutoBackupDir,
+  listAutoBackups,
+  registerNovelAutoBackup,
+} from "../../novel/novel-backup-service";
+import {
   buildNovelBackupFilename,
   buildNovelBackupManifest,
   isLikelySqliteFile,
   isNovelTrashExpired,
+  NOVEL_AUTO_BACKUP_KEEP,
   NOVEL_BACKUP_DB_FILE,
   NOVEL_BACKUP_MANIFEST_FILE,
   NOVEL_TRASH_RETENTION_DAYS,
-  normalizeNovelCounts,
   parseNovelBackupManifest,
   novelTrashDaysLeft,
-  type NovelBackupCounts,
   type NovelBackupManifest,
 } from "../../novel/novel-safety-utils";
 import { log } from "../../core/logger";
@@ -102,26 +114,9 @@ interface NovelTrashListResult {
 }
 
 /**
- * 统计规模摘要：只数**在架**的作品 / 卷 / 章（回收站里的不算，用户看到的是
- * 「现在有多少」）。
- *
- * 全部走一条 SQL 的标量子查询：五张表各查一次会让备份前的这一下变成 5 次
- * prepare + 全表扫，长篇库上有可感知的卡顿。
+ * 统计规模摘要：实现在 `novel/novel-backup-service.ts`（自动备份也要用同一份，
+ * 两边各写一条 SQL 迟早会一边漏改）。这里只保留调用点。
  */
-function collectCounts(): NovelBackupCounts {
-  const liveWorks = "SELECT id FROM novel_works WHERE deleted_at IS NULL";
-  const row = novelGet(
-    `SELECT
-       (SELECT COUNT(*) FROM novel_works WHERE deleted_at IS NULL) AS works,
-       (SELECT COUNT(*) FROM novel_volumes WHERE deleted_at IS NULL AND work_id IN (${liveWorks})) AS volumes,
-       (SELECT COUNT(*) FROM novel_chapters WHERE deleted_at IS NULL AND work_id IN (${liveWorks})) AS chapters,
-       (SELECT COALESCE(SUM(word_count), 0) FROM novel_chapters WHERE deleted_at IS NULL AND work_id IN (${liveWorks})) AS words,
-       (SELECT COUNT(*) FROM novel_entities WHERE work_id IN (${liveWorks})) AS entities,
-       (SELECT COUNT(*) FROM novel_setting_categories WHERE work_id IN (${liveWorks})) AS settings,
-       (SELECT COUNT(*) FROM novel_pack_characters WHERE work_id IN (${liveWorks})) AS packCharacters`,
-  ) as Record<string, unknown> | undefined;
-  return normalizeNovelCounts(row ?? {});
-}
 
 /**
  * 恢复时的落位：原位没被占就回原位，被占了就排到同级末尾。
@@ -268,7 +263,7 @@ export function registerNovelSafetyHandlers(): void {
       throw new Error("本机小说库读取异常，已中止备份（请先检查磁盘）");
     }
 
-    const counts = collectCounts();
+    const counts = collectLiveCounts();
     const zip = new JSZip();
     zip.file(NOVEL_BACKUP_DB_FILE, dbBytes);
     zip.file(
@@ -399,6 +394,31 @@ export function registerNovelSafetyHandlers(): void {
       safetyCopy,
     };
   });
+
+  // ── 自动备份：列表 + 立刻补一份（恢复复用上面的 novel-backup-restore） ──
+  // 列表在未登录 / 正在退出时给空数组而不是抛错：数据安全面板会在书架打开时
+  // 拉一次，抛错会变成「面板一打开就报错」，而此刻用户本来也看不到备份。
+  ipcMain.handle("novel-backup-auto-list", () => {
+    const email = getCurrentUserEmail();
+    if (!email || !isNovelDbReady()) {
+      return { items: [], keep: NOVEL_AUTO_BACKUP_KEEP, dir: "" };
+    }
+    return {
+      items: listAutoBackups(email),
+      keep: NOVEL_AUTO_BACKUP_KEEP,
+      dir: getAutoBackupDir(email),
+    };
+  });
+
+  ipcMain.handle("novel-backup-auto-create", () => {
+    const email = getCurrentUserEmail();
+    if (!email) throw new Error("尚未登录，无法备份");
+    if (!isNovelDbReady()) throw new Error("小说数据尚未就绪（未登录或正在退出）");
+    return createAutoBackup(email);
+  });
+
+  // 挂在用户库生命周期上：切号 / 首次登录补一份，退出前再补一份
+  registerNovelAutoBackup();
 
   // ── 删除兜底：作品移入回收站 ──
   // 删作品 = 软删除（回收站）。其大纲 project 行**同批打标**（同一个时间戳，

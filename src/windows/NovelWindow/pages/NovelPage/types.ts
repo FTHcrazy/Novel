@@ -41,7 +41,12 @@ export type LabelNumberStyle = "arabic" | "chinese";
 /** 崩溃恢复信息（需求稿 R3 ③：主进程会话标记 + 最近快照派生） */
 export interface NovelRecovery {
   snapshotTime: number;
+  /** 快照与正文的字数差（绝对值：删稿同样需要核对） */
   deltaWords: number;
+  /** 出现分歧的那一章：横幅「查看快照」直达该章 */
+  chapterId: string;
+  /** 章标题；空串 = 未命名 */
+  chapterTitle: string;
 }
 
 /** 编辑器全量数据包（novel-editor-load 的返回形态） */

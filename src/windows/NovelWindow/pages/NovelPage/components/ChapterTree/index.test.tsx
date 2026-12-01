@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChapterGroup } from "../../novel-utils";
 import type { NovelChapter, NovelVolume } from "../../types";
@@ -91,6 +91,9 @@ const baseProps = {
   onRenameVolume: vi.fn(),
   onDeleteVolume: vi.fn(),
   onOpenSummary: vi.fn(),
+  onBatchDuplicate: vi.fn(),
+  onBatchMerge: vi.fn(),
+  onBatchDelete: vi.fn(),
 };
 
 describe("ChapterTree 激活章自动滚动（跳转正文时左栏定位）", () => {
@@ -354,5 +357,117 @@ describe("ChapterTree 章节标题悬浮气泡", () => {
     await new Promise((resolve) => setTimeout(resolve, 260));
     expect(document.querySelector(".nv-tree__title-tip")).toBeNull();
     Object.defineProperty(document, "elementFromPoint", { configurable: true, value: undefined });
+  });
+});
+
+describe("章节多选批量（Ctrl / Shift / 勾选框）", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  /** 取第 n 章行的点击热区（行内 __hit 才是切章按钮） */
+  const hitOf = (container: HTMLElement, title: string): HTMLElement => {
+    const rows = [...container.querySelectorAll(".nv-chapter__row")];
+    const row = rows.find((item) => item.textContent?.includes(title));
+    if (!row) throw new Error(`没有找到「${title}」这一行`);
+    const hit = row.querySelector(".nv-chapter__hit");
+    if (!hit) throw new Error(`「${title}」没有 __hit`);
+    return hit as HTMLElement;
+  };
+
+  it("Ctrl+点击两章 → 进入多选态：底部换批量条、行首出勾选框", () => {
+    const { container } = render(<ChapterTree {...baseProps} activeChapterId="c1" />);
+    expect(container.querySelector(".nv-tree__batch")).toBeNull();
+
+    fireEvent.click(hitOf(container, "出生"), { ctrlKey: true });
+    fireEvent.click(hitOf(container, "入城"), { ctrlKey: true });
+
+    expect(container.querySelector(".nv-tree__batch")).not.toBeNull();
+    expect(screen.getByText("已选 2 章")).toBeTruthy();
+    // 多选态下序号位换成勾选框：6 章 = 6 个勾选框，序号一个都不剩
+    expect(container.querySelectorAll(".nv-chapter__check")).toHaveLength(6);
+    expect(container.querySelectorAll(".nv-chapter__index")).toHaveLength(0);
+  });
+
+  it("Shift+点击按可见顺序连选（跨卷也算区间）", () => {
+    const { container } = render(<ChapterTree {...baseProps} activeChapterId="c1" />);
+    fireEvent.click(hitOf(container, "离乡"), { ctrlKey: true });
+    fireEvent.click(hitOf(container, "拜师"), { shiftKey: true });
+
+    // 离乡(2) → 拜师(4) 之间的 c2/c3/c4 全选上
+    expect(screen.getByText("已选 3 章")).toBeTruthy();
+  });
+
+  it("普通点击行 = 打开该章并退出多选（不留下一个隐形的选中集）", () => {
+    const { container } = render(<ChapterTree {...baseProps} activeChapterId="c1" />);
+    fireEvent.click(hitOf(container, "出生"), { ctrlKey: true });
+    fireEvent.click(hitOf(container, "入城"));
+
+    expect(baseProps.onSelect).toHaveBeenCalledWith("c3");
+    expect(container.querySelector(".nv-tree__batch")).toBeNull();
+  });
+
+  it("勾选框只切换勾选，不切章", () => {
+    const { container } = render(<ChapterTree {...baseProps} activeChapterId="c1" />);
+    // 先靠 Ctrl 点进多选态，勾选框才出现
+    fireEvent.click(hitOf(container, "出生"), { ctrlKey: true });
+    vi.mocked(baseProps.onSelect).mockClear();
+
+    const box = container.querySelector(".nv-chapter__check") as HTMLElement;
+    fireEvent.click(box);
+
+    expect(baseProps.onSelect).not.toHaveBeenCalled();
+    // 勾回 0 章即退出多选态，批量条整条收起（不留一条「已选 0 章」的空条）
+    expect(container.querySelector(".nv-tree__batch")).toBeNull();
+  });
+
+  it("只选一章时合并按钮禁用（并无可并）", () => {
+    const { container } = render(<ChapterTree {...baseProps} activeChapterId="c1" />);
+    fireEvent.click(hitOf(container, "出生"), { ctrlKey: true });
+
+    const bar = container.querySelector(".nv-tree__batch") as HTMLElement;
+    const merge = within(bar).getByRole("button", { name: /合\s*并/ });
+    expect(merge).toHaveProperty("disabled", true);
+  });
+
+  it("批量删除先弹确认，确认后才回调页面", async () => {
+    const { container } = render(<ChapterTree {...baseProps} activeChapterId="c1" />);
+    fireEvent.click(hitOf(container, "出生"), { ctrlKey: true });
+    fireEvent.click(hitOf(container, "离乡"), { ctrlKey: true });
+
+    // 只在批量条里找那颗「删除」：行内的删除按钮 aria-label 是「删除章节 X」，
+    // 全文档查会撞上它们
+    const bar = container.querySelector(".nv-tree__batch") as HTMLElement;
+    fireEvent.click(within(bar).getByRole("button", { name: /删\s*除/ }));
+    await waitFor(() => {
+      expect(screen.getByText("把 2 章移入回收站？")).toBeTruthy();
+    });
+    expect(baseProps.onBatchDelete).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "移入回收站" }));
+    await waitFor(() => {
+      expect(baseProps.onBatchDelete).toHaveBeenCalledWith(["c1", "c2"]);
+    });
+  });
+
+  it("合并同样先确认，并带上列表顺序的 id（拼正文靠这个顺序）", async () => {
+    const { container } = render(<ChapterTree {...baseProps} activeChapterId="c1" />);
+    fireEvent.click(hitOf(container, "入城"), { ctrlKey: true });
+    fireEvent.click(hitOf(container, "出生"), { ctrlKey: true });
+
+    const bar = container.querySelector(".nv-tree__batch") as HTMLElement;
+    fireEvent.click(within(bar).getByRole("button", { name: /合\s*并/ }));
+    await waitFor(() => {
+      expect(screen.getByText("把这 2 章合并成一章？")).toBeTruthy();
+    });
+    // 确认键的文案也是「合并」，与批量条那颗同名 —— 直接点浮层里的主键
+    fireEvent.click(
+      document.querySelector(".ant-popconfirm-buttons .ant-btn-primary") as HTMLElement,
+    );
+    await waitFor(() => {
+      // 点选顺序是 c3 → c1，但合并入参必须是列表顺序 c1 → c3
+      expect(baseProps.onBatchMerge).toHaveBeenCalledWith(["c1", "c3"]);
+    });
   });
 });

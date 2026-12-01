@@ -5,6 +5,8 @@ import {
 } from "../novel-utils";
 import { STORAGE_KEYS } from "../novel-config";
 import type {
+  NovelAutoBackupListResult,
+  NovelAutoBackupSummaryDTO,
   NovelBackupExportResult,
   NovelBackupPickResult,
   NovelBackupRestoreResult,
@@ -211,6 +213,16 @@ export async function restoreNovelBackup(
   return window.electronAPI!.novel.restoreBackup(filePath);
 }
 
+/** 自动备份列表（启动 / 退出各留一份，滚动保留；新的在前） */
+export async function listNovelAutoBackups(): Promise<NovelAutoBackupListResult> {
+  return window.electronAPI!.novel.listAutoBackups();
+}
+
+/** 立刻补一份自动备份（不需要弹保存框） */
+export async function createNovelAutoBackup(): Promise<NovelAutoBackupSummaryDTO> {
+  return window.electronAPI!.novel.createAutoBackup();
+}
+
 /** 重置摘要（novel-editor-reset-template 返回，toast 汇报用） */
 export interface TemplateResetSummary {
   volumes: number;
@@ -344,6 +356,43 @@ export async function saveChapterOrder(
   updates: Array<{ id: string; sort: number; volumeId: string }>,
 ): Promise<boolean> {
   return window.electronAPI!.novel.saveChapterOrder(updates);
+}
+
+/**
+ * 拆章落库（novel-chapter-split，主进程单事务）。
+ *
+ * 前段 / 后段都在这里切好再传：**编辑器里的草稿才是最新正文**，库里的可能
+ * 还差最后几个字（防抖还没落）。让主进程自己去读库来切，切的就是旧稿。
+ */
+export async function splitChapter(payload: {
+  chapterId: string;
+  head: { content: string; wordCount: number };
+  tail: { id: string; title: string; content: string; wordCount: number };
+}): Promise<boolean> {
+  return window.electronAPI!.novel.splitChapter(payload);
+}
+
+/** 复制章节落库（novel-chapter-duplicate，每份副本紧跟原章之后） */
+export async function duplicateChapters(
+  items: Array<{
+    afterId: string;
+    id: string;
+    title: string;
+    content: string;
+    wordCount: number;
+  }>,
+): Promise<boolean> {
+  return window.electronAPI!.novel.duplicateChapters(items);
+}
+
+/** 合并章节落库（novel-chapter-merge，被并掉的章进回收站） */
+export async function mergeChapters(payload: {
+  keptId: string;
+  content: string;
+  wordCount: number;
+  removedIds: string[];
+}): Promise<boolean> {
+  return window.electronAPI!.novel.mergeChapters(payload);
 }
 
 /** 新建卷落库（novel-volume-add） */

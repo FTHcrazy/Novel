@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAutoBackupFilename,
   buildNovelBackupFilename,
   buildNovelBackupManifest,
   emptyNovelCounts,
@@ -9,7 +10,11 @@ import {
   normalizeNovelCounts,
   novelTrashDaysLeft,
   novelTrashExpiresAt,
+  parseAutoBackupStamp,
   parseNovelBackupManifest,
+  pickAutoBackupsToPrune,
+  shouldAutoBackup,
+  sortAutoBackupNames,
 } from "./novel-safety-utils";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -136,5 +141,71 @@ describe("回收站保留期", () => {
   it("删除时间缺失（0 / NaN）视为已过期，避免坏行永远占着回收站", () => {
     expect(isNovelTrashExpired(Number.NaN, deletedAt)).toBe(true);
     expect(isNovelTrashExpired(0, deletedAt)).toBe(true);
+  });
+});
+
+/**
+ * 自动备份（P0 ②）
+ *
+ * 这几条都属于「错了不会报错」的判定：包名解析错 → 备份永远不生成或永远被清；
+ * 到期判断错 → 十格配额一天刷完；清理挑错 → 删掉的是最新那份。
+ */
+describe("自动备份：文件名 / 到期 / 保留份数", () => {
+  const at = new Date(2026, 11, 1, 13, 45, 9); // 2026-12-01 13:45:09（本地时区）
+
+  it("文件名带 auto- 前缀，且能原样解析回同一时刻", () => {
+    const name = buildAutoBackupFilename(at);
+    expect(name).toBe("auto-20261201-134509.zip");
+    expect(parseAutoBackupStamp(name)).toBe(at.getTime());
+  });
+
+  it("手动导出的包名 / 非本模块命名的文件一律不认（否则会被滚动清理删掉）", () => {
+    expect(parseAutoBackupStamp("novel-20261201-134509.zip")).toBeNull();
+    expect(parseAutoBackupStamp("auto-2026-12-01.zip")).toBeNull();
+    expect(parseAutoBackupStamp("auto-backup.zip")).toBeNull();
+  });
+
+  it("脏日期（13 月 / 32 日）不能被 Date 静默进位成合法时刻", () => {
+    expect(parseAutoBackupStamp("auto-20261301-000000.zip")).toBeNull();
+    expect(parseAutoBackupStamp("auto-20261232-000000.zip")).toBeNull();
+    expect(parseAutoBackupStamp("auto-20261201-250000.zip")).toBeNull();
+  });
+
+  it("排序新的在前；解析不出的名字排最后（不参与清理判断）", () => {
+    const names = [
+      "auto-20261130-090000.zip",
+      "broken.zip",
+      "auto-20261201-090000.zip",
+    ];
+    expect(sortAutoBackupNames(names)).toEqual([
+      "auto-20261201-090000.zip",
+      "auto-20261130-090000.zip",
+      "broken.zip",
+    ]);
+  });
+
+  it("一份都没有时必须备份（否则「装完一直开着」的用户永远没有兜底）", () => {
+    expect(shouldAutoBackup(null, at.getTime())).toBe(true);
+  });
+
+  it("未满间隔跳过、满间隔才再备份，边界按 12 小时判", () => {
+    const now = at.getTime();
+    expect(shouldAutoBackup(now - 11 * 60 * 60 * 1000, now)).toBe(false);
+    expect(shouldAutoBackup(now - 12 * 60 * 60 * 1000, now)).toBe(true);
+    expect(shouldAutoBackup(now - 13 * 60 * 60 * 1000, now)).toBe(true);
+  });
+
+  it("超出保留份数只挑最旧的，且按从旧到新返回（删的顺序也是它）", () => {
+    const names = Array.from({ length: 12 }, (_, index) =>
+      buildAutoBackupFilename(new Date(2026, 11, 1, 0, index, 0)),
+    );
+    const stale = pickAutoBackupsToPrune(names, 10);
+    expect(stale).toEqual([names[0], names[1]]);
+  });
+
+  it("份数不足 / 保留数为 0 的边界", () => {
+    expect(pickAutoBackupsToPrune(["auto-20261201-000000.zip"], 10)).toEqual([]);
+    // keep=0 时全清（调用方不会这么用，但别让它算出负数切片的行为）
+    expect(pickAutoBackupsToPrune(["auto-20261201-000000.zip"], 0)).toHaveLength(1);
   });
 });

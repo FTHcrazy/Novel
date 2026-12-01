@@ -72,8 +72,13 @@ interface EditorPaneProps {
   /** 全局标注层开关（需求稿 §2 风险对策）：关闭时即使有词库也不渲染高亮/悬浮卡 */
   annotationOn: boolean;
   onSelectionChange: (selection: EditorSelection | null) => void;
-  /** 选区非空时右键正文：坐标相对 .nv-page__stage（落位由 EntityContextMenu 实测夹取） */
-  onContextMenu: (x: number, y: number) => void;
+  /**
+   * 右键正文：坐标相对 .nv-page__stage（落位由 EntityContextMenu 实测夹取）。
+   *
+   * `pos` 是**右键落点**在文档里的偏移（不是光标偏移）：没选区时「在此处拆章」
+   * 要按「点在哪儿」切，而不是按「光标上一次停在哪儿」切 —— 两者常常不在一处。
+   */
+  onContextMenu: (x: number, y: number, pos: number) => void;
   onTermHover: (entityId: string, x: number, y: number) => void;
   onTermLeave: () => void;
   onTermClick: (entityId: string) => void;
@@ -736,16 +741,20 @@ export default function EditorPane({
     );
     view.contentDOM.addEventListener("compositionend", handleCompositionEnd);
 
-    // 选区非空时右键正文 → 弹出标注菜单：坐标以鼠标为准（相对 stage），
-    // 具体落位交给 EntityContextMenu 按实测尺寸自行夹取——这里不再按
-    // 「约 190×320」估算，菜单长到近 500px 后估算值会把底部菜单项顶出 stage
+    // 右键正文 → 弹出菜单：坐标为鼠标位置（相对 stage），落位交给
+    // EntityContextMenu 按实测尺寸自行夹取。没有选区也要弹 —— 「在此处拆章」
+    // 恰恰只在没选字的时候有意义（选了字那是要改那段文字，不是要分章）。
     const handleContextMenu = (event: MouseEvent): void => {
-      if (view.state.selection.main.empty) return;
       event.preventDefault();
       const stageRect = stageRectOf(host);
+      // 落点偏移：点在哪一行哪一列就切在哪，不与「当前光标」混为一谈
+      const pos =
+        view.posAtCoords({ x: event.clientX, y: event.clientY }) ??
+        view.state.selection.main.head;
       handlersRef.current.onContextMenu(
         event.clientX - stageRect.left,
         event.clientY - stageRect.top,
+        pos,
       );
     };
     view.contentDOM.addEventListener("contextmenu", handleContextMenu);

@@ -15,9 +15,25 @@ interface ChapterTreeItemProps {
   /** 全书序号（跨卷连续，随拖拽重排自动变动） */
   chapterNumber: number;
   active: boolean;
+  /**
+   * 批量选择态：当前是否已勾选本章。
+   *
+   * 有勾选时（多选态）行首的**序号位换成勾选框** —— 序号和勾选框一样大，
+   * 直接复用那个坑位，章节栏宽度一个像素都不用改（加一列复选框要挤掉标题，
+   * 长篇里标题本来就已经被省略号咬掉半截）。
+   */
+  selected: boolean;
+  /** 是否处于多选态（任意一章被勾选即算）：决定序号位渲染序号还是勾选框 */
+  selectionMode: boolean;
+  /** 点勾选框：只切换勾选，不切章 */
+  onToggleSelect: (chapterId: string) => void;
   /** 正在被拖拽的行 id（"ch:…" / "vol:…"）；null = 当前没有拖拽 */
   dragActiveId: string | null;
-  onSelect: (chapterId: string) => void;
+  /** 点行：`additive` = Ctrl/Cmd 追加，`range` = Shift 连续选 */
+  onSelect: (
+    chapterId: string,
+    modifiers?: { additive?: boolean; range?: boolean },
+  ) => void;
   /** 点击状态圆点：草稿 ⇄ 完稿 */
   onToggleStatus: (chapterId: string) => void;
   /** 双击标题快捷重命名：空名 / 同名不落 */
@@ -85,6 +101,9 @@ export default function ChapterTreeItem({
   chapter,
   chapterNumber,
   active,
+  selected,
+  selectionMode,
+  onToggleSelect,
   dragActiveId,
   onSelect,
   onToggleStatus,
@@ -138,8 +157,8 @@ export default function ChapterTreeItem({
   };
 
   const rowClass = `nv-chapter__row${active ? " is-active" : ""}${
-    dropActive ? " is-drop" : ""
-  }${isDragging ? " is-drag" : ""}`;
+    selected ? " is-selected" : ""
+  }${dropActive ? " is-drop" : ""}${isDragging ? " is-drag" : ""}`;
 
   const statusHint =
     chapter.status === "done" ? "完稿 · 点击改回草稿" : "草稿 · 点击标记完稿";
@@ -199,18 +218,39 @@ export default function ChapterTreeItem({
             onToggleStatus(chapter.id);
           }}
         />
+        {/* 多选态下序号位换成勾选框：尺寸与序号一致，不额外占宽度 */}
+        {selectionMode ? (
+          <button
+            type="button"
+            className={`nv-chapter__check${selected ? " is-on" : ""}`}
+            role="checkbox"
+            aria-checked={selected}
+            aria-label={`选择章节 ${chapter.title}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleSelect(chapter.id);
+            }}
+          />
+        ) : null}
         <button
           type="button"
           className="nv-chapter__hit"
           aria-current={active}
-          onClick={() => onSelect(chapter.id)}
+          onClick={(event) =>
+            onSelect(chapter.id, {
+              additive: event.ctrlKey || event.metaKey,
+              range: event.shiftKey,
+            })
+          }
           onDoubleClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
             startTitleEdit();
           }}
         >
-          <span className="nv-chapter__index">{padIndex(chapterNumber)}</span>
+          {selectionMode ? null : (
+            <span className="nv-chapter__index">{padIndex(chapterNumber)}</span>
+          )}
           <span className="nv-chapter__title">{chapter.title}</span>
         </button>
         {/* AI 摘要入口：有摘要时实心（点击查看），无摘要时空心（点击生成）。

@@ -74,10 +74,12 @@ describe("调用口径：hidden 由 hook 推导，页面层只消费", () => {
 });
 
 describe("右键菜单：文本变换整块不渲染（REQ-063）", () => {
-  it("「文本变换」标签 + 润色 + 五个变换全在 `aiVisible` 条件里", () => {
-    // 整块由 {aiVisible ? (<>…</>) : null} 包住：标签、润色、变换都在同一分支内
+  it("「文本变换」标签 + 润色 + 五个变换全在同一个隐藏条件里", () => {
+    // 整块由 {aiVisible && hasSelection ? (<>…</>) : null} 包住：标签、润色、
+    // 变换都在同一分支内。`hasSelection` 是 1.2.0 加的条件 —— 没选中文字时
+    // 这些动作同样一个都做不了，留着就是排灰按钮。
     expect(CTX_MENU).toMatch(
-      /\{aiVisible \? \(\s*<>[\s\S]*?文本变换[\s\S]*?润色这段文字[\s\S]*?TRANSFORM_KINDS\.map[\s\S]*?<\/>\s*\) : null\}/,
+      /\{aiVisible && hasSelection \? \(\s*<>[\s\S]*?文本变换[\s\S]*?润色这段文字[\s\S]*?TRANSFORM_KINDS\.map[\s\S]*?<\/>\s*\) : null\}/,
     );
   });
 
@@ -96,8 +98,10 @@ describe("右键菜单：文本变换整块不渲染（REQ-063）", () => {
     expect(CTX_MENU).toContain("新建资料卡");
   });
 
-  it("菜单落位依赖里带上 aiVisible：整块消失后菜单矮一截，坐标要重算", () => {
-    expect(CTX_MENU).toMatch(/\}, \[x, y, aiVisible\]\);/);
+  it("菜单落位依赖里带上会改变高度的条件：整块消失后菜单矮一截，坐标要重算", () => {
+    // aiVisible（AI 开关）与 hasSelection（有没有选字）、readOnly（阅读模式
+    // 少「拆章」一块）都会改变菜单高度，漏一个就会出现「翻到上方还是被切掉」
+    expect(CTX_MENU).toMatch(/\}, \[x, y, aiVisible, hasSelection, readOnly\]\);/);
   });
 });
 

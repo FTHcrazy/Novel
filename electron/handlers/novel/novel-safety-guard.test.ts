@@ -24,6 +24,11 @@ const SAFETY = readFileSync(
   "utf8",
 );
 const DB = readFileSync(resolve(process.cwd(), "electron/novel/novel-db.ts"), "utf8");
+const MAIN = readFileSync(resolve(process.cwd(), "electron/main.ts"), "utf8");
+const BACKUP_SERVICE = readFileSync(
+  resolve(process.cwd(), "electron/novel/novel-backup-service.ts"),
+  "utf8",
+);
 
 /** 截取某个 ipcMain.handle 通道的回调体（到下一个 `ipcMain.handle` 为止） */
 function channelBody(source: string, channel: string): string {
@@ -192,6 +197,52 @@ describe("整库备份 / 恢复的顺序约束（守卫）", () => {
     const write = body.indexOf("writeFileSync(dbPath, bytes)");
     expect(guard).toBeGreaterThan(-1);
     expect(write).toBeGreaterThan(guard);
+  });
+});
+
+/**
+ * 自动备份（P0 ②）
+ *
+ * 它唯一的承诺是「用户没点任何按钮，数据也还在」。承诺靠三条顺序撑着：
+ * 读库前 checkpoint、写完临时文件再改名、先落新包再清旧包 —— 三条都写错不报错。
+ */
+describe("自动备份的顺序约束（守卫）", () => {
+  it("读库前先 checkpoint（与手动备份同口径，否则包里少最后几章）", () => {
+    const checkpoint = BACKUP_SERVICE.indexOf("wal_checkpoint");
+    const read = BACKUP_SERVICE.indexOf("readFileSync(dbPath)");
+    expect(checkpoint).toBeGreaterThan(-1);
+    expect(read).toBeGreaterThan(checkpoint);
+  });
+
+  it("先写 .tmp 再 rename：中途断电不会留下字节不全的「合法」包", () => {
+    const write = BACKUP_SERVICE.indexOf("writeFileSync(temp, buffer)");
+    const rename = BACKUP_SERVICE.indexOf("renameSync(temp, target)");
+    expect(write).toBeGreaterThan(-1);
+    expect(rename).toBeGreaterThan(write);
+  });
+
+  it("新包落盘后才清理旧包（反过来会在写失败时删掉唯一的历史）", () => {
+    const rename = BACKUP_SERVICE.indexOf("renameSync(temp, target)");
+    const prune = BACKUP_SERVICE.indexOf("pruneAutoBackups(email)");
+    expect(prune).toBeGreaterThan(rename);
+  });
+
+  it("退出路径先备份再关库（关库后读不到库，备份会静默产空包）", () => {
+    // 按「去掉注释的实义行」比对：注释里会提到 closeDb()，按字符下标找会误判
+    const quitLines = MAIN.slice(MAIN.indexOf('app.on("will-quit"'))
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("//") && !line.startsWith("*"));
+    const backupAt = quitLines.findIndex((line) => line.includes("maybeAutoBackupOnQuit()"));
+    const closeAt = quitLines.findIndex((line) => line === "closeDb();");
+    expect(backupAt).toBeGreaterThan(-1);
+    expect(closeAt).toBeGreaterThan(backupAt);
+  });
+
+  it("不另开恢复通道：包结构一致，恢复复用 novel-backup-restore", () => {
+    // 多一条恢复通道 = 多一套「关库 / 留底 / 回滚」的实现，迟早两边不一致
+    expect(SAFETY).not.toContain('"novel-backup-auto-restore"');
+    expect(SAFETY).toContain('"novel-backup-auto-list"');
   });
 });
 

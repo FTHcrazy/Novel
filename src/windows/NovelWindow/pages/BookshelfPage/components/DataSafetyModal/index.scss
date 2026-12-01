@@ -109,4 +109,48 @@
       font-variant-numeric: tabular-nums;
     }
   }
+
+  &__empty {
+    margin: 0 0 10px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--app-text-muted);
+  }
+
+  /* 自动备份列表：与恢复预览同一档凹槽，最多十行，超出内部滚动 */
+  &__auto {
+    max-height: 168px;
+    margin: 0 0 10px;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-card);
+    background: var(--app-surface);
+    scrollbar-gutter: stable;
+  }
+
+  &__auto-row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 10px;
+    font-size: 12px;
+
+    & + & {
+      border-top: 1px solid var(--app-border);
+    }
+  }
+
+  &__auto-time {
+    flex: 1;
+    min-width: 0;
+    color: var(--app-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__auto-size {
+    color: var(--app-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
 }

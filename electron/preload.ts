@@ -274,6 +274,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     pickBackup: () => trackedInvoke('novel-backup-pick'),
     restoreBackup: (filePath: string) =>
       trackedInvoke('novel-backup-restore', filePath),
+    // 自动备份：列表在未登录时返回空（不抛错，面板照常可开）
+    listAutoBackups: () => trackedInvoke('novel-backup-auto-list'),
+    createAutoBackup: () => trackedInvoke('novel-backup-auto-create'),
     // 一键重置为模板书籍（调试）：清空全部 novel_* 表并重新播种模板数据
     resetTemplate: () =>
       trackedInvoke('novel-editor-reset-template') as Promise<{ volumes: number; chapters: number; words: number; entities: number }>,
@@ -300,6 +303,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
       trackedInvoke('novel-ai-summary-batch-undo', batch) as Promise<number>,
     saveChapterOrder: (updates: Array<{ id: string; sort: number; volumeId: string }>) =>
       trackedInvoke('novel-chapter-order', updates) as Promise<boolean>,
+    // 章节三件套（复制 / 拆章 / 合并）：主进程单事务，正文与字数由渲染层算好传入
+    splitChapter: (payload: {
+      chapterId: string;
+      head: { content: string; wordCount: number };
+      tail: { id: string; title: string; content: string; wordCount: number };
+    }) => trackedInvoke('novel-chapter-split', payload) as Promise<boolean>,
+    duplicateChapters: (
+      items: Array<{
+        afterId: string;
+        id: string;
+        title: string;
+        content: string;
+        wordCount: number;
+      }>,
+    ) => trackedInvoke('novel-chapter-duplicate', items) as Promise<boolean>,
+    mergeChapters: (payload: {
+      keptId: string;
+      content: string;
+      wordCount: number;
+      removedIds: string[];
+    }) => trackedInvoke('novel-chapter-merge', payload) as Promise<boolean>,
     addVolume: (volume: unknown) =>
       trackedInvoke('novel-volume-add', volume) as Promise<boolean>,
     renameVolume: (id: string, name: string) =>

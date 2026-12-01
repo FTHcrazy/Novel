@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { App, Button, Modal } from "antd";
+import { App, Button, Modal, Popconfirm } from "antd";
 import {
   CloudDownloadOutlined,
   ExportOutlined,
   InboxOutlined,
 } from "@ant-design/icons";
-import type { NovelBackupManifestDTO } from "@/shared/types/electron";
+import type {
+  NovelAutoBackupSummaryDTO,
+  NovelBackupManifestDTO,
+} from "@/shared/types/electron";
 import {
+  createNovelAutoBackup,
   exportNovelBackup,
+  listNovelAutoBackups,
   pickNovelBackup,
   restoreNovelBackup,
 } from "../../../NovelPage/services/novel-service";
@@ -46,11 +51,12 @@ function formatDate(value: string | number): string {
 /**
  * 数据安全面板（P0 数据安全三件套的落地入口，2.5.0 起只留备份 / 恢复）。
  *
- * 两件事同属「本机数据会不会丢」「换机怎么办」这一个心智，收在同一个弹窗里：
+ * 三件事同属「本机数据会不会丢」「换机怎么办」这一个心智，收在同一个弹窗里：
  *   ① 一键全量备份 —— 打包整库 zip，换机 / 重装前点一下
  *   ② 从备份恢复 —— 选包 → 看清规模 → 确认覆盖（主进程先自动留底）
+ *   ③ 自动备份 —— 启动 / 退出各留一份，滚动保留；恢复复用 ② 的同一条通道
  *
- * ③ 回收站已经**拆成独立页面** `pages/RecycleBinPage`：逐条判断「捞回还是销毁」
+ * ④ 回收站已经**拆成独立页面** `pages/RecycleBinPage`：逐条判断「捞回还是销毁」
  * 需要类型 / 归属 / 规模 / 剩余天数 / 两个动作的横向空间，560px 的弹窗塞不下。
  *
  * 入口在书架顶栏（`ShelfTopBar` 的「数据安全」）。
@@ -65,12 +71,37 @@ export default function DataSafetyModal({
   const [picking, setPicking] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [pending, setPending] = useState<PendingRestore | null>(null);
+  /** 自动备份列表（新的在前）与保留份数 */
+  const [autoItems, setAutoItems] = useState<NovelAutoBackupSummaryDTO[]>([]);
+  const [autoKeep, setAutoKeep] = useState(0);
+  const [autoCreating, setAutoCreating] = useState(false);
+  /** 正在恢复的那份（按 path 区分，行内按钮各自转圈） */
+  const [autoRestoringPath, setAutoRestoringPath] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) return;
     // 关闭即丢弃「待确认的恢复」——下次打开必须重新选包，避免误点确认
     setPending(null);
   }, [open]);
+
+  /** 拉一次自动备份列表：打开面板时、每次新存一份后 */
+  const refreshAuto = useCallback(async (): Promise<void> => {
+    try {
+      const result = await listNovelAutoBackups();
+      setAutoItems(result.items);
+      setAutoKeep(result.keep);
+    } catch (error) {
+      // 列表拉不到只影响这一块，不该连带挡住「手动备份 / 恢复」
+      message.error(
+        `读取自动备份失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }, [message]);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshAuto();
+  }, [open, refreshAuto]);
 
   const handleBackup = useCallback(async (): Promise<void> => {
     setBackingUp(true);
@@ -133,6 +164,51 @@ export default function DataSafetyModal({
   }, [pending, message, onDataChanged]);
 
   const restoreCounts = pending?.manifest.counts;
+
+  /** 立刻补一份自动备份（不弹保存框，落在 backups 目录里） */
+  const handleCreateAuto = useCallback(async (): Promise<void> => {
+    setAutoCreating(true);
+    try {
+      const summary = await createNovelAutoBackup();
+      message.success(`已存一份自动备份 · ${formatBytes(summary.bytes)}`);
+      await refreshAuto();
+    } catch (error) {
+      message.error(
+        `自动备份失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      setAutoCreating(false);
+    }
+  }, [message, refreshAuto]);
+
+  /**
+   * 用某一份自动备份覆盖整库。
+   *
+   * 与「选择备份包」走同一条主进程通道（`novel-backup-restore`）：包结构一致，
+   * 留底 / 失败回滚 / 重开库全部复用，不给自动备份另开一条高危通道。
+   */
+  const handleRestoreAuto = useCallback(
+    async (item: NovelAutoBackupSummaryDTO): Promise<void> => {
+      setAutoRestoringPath(item.path);
+      try {
+        const result = await restoreNovelBackup(item.path);
+        const { counts } = result;
+        message.success(
+          `恢复完成 · ${counts.works} 部作品 / ${counts.chapters} 章，正在重新载入…`,
+          2.2,
+        );
+        onDataChanged();
+        // 整库被替换：编辑器里可能还压着旧章节的内存副本，直接重载窗口
+        window.setTimeout(() => window.location.reload(), 1200);
+      } catch (error) {
+        message.error(
+          `恢复失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+        setAutoRestoringPath(null);
+      }
+    },
+    [message, onDataChanged],
+  );
 
   return (
     <Modal
@@ -225,6 +301,61 @@ export default function DataSafetyModal({
               </Button>
             </div>
           )}
+        </section>
+
+        {/* ── ③ 自动备份 ── */}
+        <section className="bs-safety__section">
+          <h3 className="bs-safety__title">自动备份</h3>
+          <p className="bs-safety__hint">
+            每次打开与退出应用时自动留一份整库快照，保留最近 {autoKeep || 10} 份——
+            不需要你记得点。恢复同样会先留底，选错了还能捞回来。
+          </p>
+
+          {autoItems.length === 0 ? (
+            <p className="bs-safety__empty">
+              还没有自动备份。下次启动或退出应用时会自动生成一份。
+            </p>
+          ) : (
+            <ul className="bs-safety__auto">
+              {autoItems.map((item) => (
+                <li key={item.path} className="bs-safety__auto-row">
+                  <span className="bs-safety__auto-time">
+                    {formatDate(item.createdAt)}
+                  </span>
+                  <span className="bs-safety__auto-size">
+                    {formatBytes(item.bytes)}
+                  </span>
+                  <Popconfirm
+                    title="用这份备份覆盖当前全部数据？"
+                    description="覆盖前会在库文件旁自动留一份底档，选错还能捞回来。"
+                    okText="覆盖恢复"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => handleRestoreAuto(item)}
+                  >
+                    <Button
+                      size="small"
+                      danger
+                      loading={autoRestoringPath === item.path}
+                      disabled={autoRestoringPath !== null && autoRestoringPath !== item.path}
+                    >
+                      恢复
+                    </Button>
+                  </Popconfirm>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="bs-safety__actions">
+            <Button
+              size="small"
+              loading={autoCreating}
+              onClick={() => void handleCreateAuto()}
+            >
+              现在存一份
+            </Button>
+          </div>
         </section>
       </div>
     </Modal>

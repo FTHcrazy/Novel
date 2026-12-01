@@ -53,6 +53,12 @@ interface ChapterTreeProps {
   onDeleteVolume: (volumeId: string) => void;
   /** 生成 / 查看本章 AI 摘要（R-AI-09） */
   onOpenSummary: (chapterId: string) => void;
+  /** 批量：复制选中的章（副本紧跟各自原章） */
+  onBatchDuplicate: (chapterIds: string[]) => void;
+  /** 批量：合并选中的章（同卷且相邻，被并的章进回收站） */
+  onBatchMerge: (chapterIds: string[]) => void;
+  /** 批量：把选中的章移入回收站 */
+  onBatchDelete: (chapterIds: string[]) => void;
   /**
    * 是否在行内渲染 AI 摘要入口（REQ-063）：由页面层按「AI 是否该出现」透传，
    * 默认 true 保持既有行为。见 `ChapterTreeItem` 的同名 prop。
@@ -66,6 +72,21 @@ interface ChapterTreeProps {
 type TreeRow =
   | { kind: "volume"; volume: NovelVolume; chapterCount: number }
   | { kind: "chapter"; chapter: NovelChapter };
+
+/**
+ * 批量动作（删除 / 合并）的浮层锚点。
+ *
+ * 这类动作没有「被点的那一行」可挂（点的是底部批量条），钉在视口底部中央；
+ * 仍然要给一个 fixed 占位元素 —— Popconfirm 的 children 不能为空，
+ * 空 children 时 antd 会退回坐标 (0,0) 弹在左上角。
+ */
+const BATCH_ANCHOR_STYLE = {
+  position: "fixed" as const,
+  left: "50%",
+  bottom: 96,
+  width: 1,
+  height: 1,
+};
 
 /**
  * 左栏章节树（设计方案 §05 ①：236px · 卷 → 章两级）
@@ -100,6 +121,9 @@ export default function ChapterTree({
   onRenameVolume,
   onDeleteVolume,
   onOpenSummary,
+  onBatchDuplicate,
+  onBatchMerge,
+  onBatchDelete,
   showSummary = true,
   aiNeedsConsent = false,
 }: ChapterTreeProps) {
@@ -107,6 +131,44 @@ export default function ChapterTree({
   /** 折叠的卷 id 集合（默认全部展开） */
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const listRef = useRef<VirtuosoHandle | null>(null);
+
+  /**
+   * 批量选中集（多选）。
+   *
+   * 状态留在本组件内而不下沉到页面：它只影响左栏的勾选框与底部批量条，
+   * 页面根拿到它只会白重渲染一次。动作（复制/合并/删）由页面透传进来。
+   *
+   * `anchorId` 是 Shift 连选的起点 —— 必须与选中集一起维护，否则用户
+   * 「先点第 3 章、再 Shift 点第 7 章」会变成从上次勾选的地方算起。
+   */
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [anchorId, setAnchorId] = useState<string | null>(null);
+  /** 多选态：任意一章被勾选即算（此时行首序号位让给勾选框） */
+  const selectionMode = selectedIds.size > 0;
+
+  const clearSelection = useCallback((): void => {
+    setSelectedIds(new Set());
+    setAnchorId(null);
+  }, []);
+
+  /**
+   * 章节被删 / 被并 / 换书后，选中集里会留下已不存在的 id —— 底部条会显示
+   * 「已选 3 章」却只剩 1 行能勾，点删除还会去删不存在的东西。这里按当前
+   * 章节列表对账一次，把失效的 id 摘掉。
+   */
+  useEffect(() => {
+    if (selectedIds.size === 0) return;
+    const alive = new Set(groups.flatMap((group) => group.chapters.map((item) => item.id)));
+    let dirty = false;
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (alive.has(id)) next.add(id);
+      else dirty = true;
+    }
+    if (!dirty) return;
+    if (next.size === 0) setAnchorId(null);
+    setSelectedIds(next);
+  }, [groups, selectedIds]);
 
   // 组件挂载计时：以「挂载 → 首帧真正绘制」为准（双 rAF 兜过合成器）
   useEffect(() => {
@@ -139,8 +201,11 @@ export default function ChapterTree({
    * 章节与卷共用这一个浮层：文案与级联说明按 kind 分支。
    */
   const [pendingDelete, setPendingDelete] = useState<{
-    kind: "chapter" | "volume";
+    /** batch = 批量移入回收站；merge = 合并（都要先问一句） */
+    kind: "chapter" | "volume" | "batch" | "merge";
     id: string;
+    /** 批量动作的目标章节；单章 / 单卷动作不用 */
+    ids?: string[];
     anchor: HTMLElement | null;
   } | null>(null);
 
@@ -258,9 +323,37 @@ export default function ChapterTree({
     [requestDelete],
   );
 
-  /** 待删目标的文案与确认动作：章节 / 卷各一套，级联影响写进 description */
+  /** 待删目标的文案与确认动作：章节 / 卷 / 批量 / 合并各一套，级联影响写进 description */
   const pendingDeleteAction = useMemo(() => {
     if (!pendingDelete) return null;
+
+    // 批量动作先分流：它们的目标是一组 id，不该再去 groups 里找「那一行」
+    if (pendingDelete.kind === "batch" || pendingDelete.kind === "merge") {
+      const ids = pendingDelete.ids ?? [];
+      if (ids.length === 0) return null;
+      if (pendingDelete.kind === "batch") {
+        return {
+          title: `把 ${ids.length} 章移入回收站？`,
+          description: "正文与历史快照都保留，可在书架「回收站」里逐章恢复。",
+          okText: "移入回收站",
+          onConfirm: () => {
+            onBatchDelete(ids);
+            clearSelection();
+          },
+        };
+      }
+      return {
+        title: `把这 ${ids.length} 章合并成一章？`,
+        description:
+          "正文按顺序拼接，保留第一章的标题；被并掉的章移入回收站，可在书架「回收站」里找回。",
+        okText: "合并",
+        onConfirm: () => {
+          onBatchMerge(ids);
+          clearSelection();
+        },
+      };
+    }
+
     const group = groups.find((item) =>
       pendingDelete.kind === "volume"
         ? item.volume.id === pendingDelete.id
@@ -278,6 +371,7 @@ export default function ChapterTree({
           count > 0
             ? `「${name}」及其下 ${count} 章将移入回收站，可在书架「回收站」里恢复。`
             : `「${name}」（空卷）将移入回收站，可在书架「回收站」里恢复。`,
+        okText: "移入回收站",
         onConfirm: () => onDeleteVolume(pendingDelete.id),
       };
     }
@@ -288,6 +382,7 @@ export default function ChapterTree({
     return {
       title: "删除章节",
       description: `「${chapter.title}」将移入回收站，可在书架「回收站」里恢复。`,
+      okText: "移入回收站",
       onConfirm: () => onDeleteChapter(pendingDelete.id),
     };
   }, [
@@ -297,6 +392,9 @@ export default function ChapterTree({
     volumeSuffix,
     onDeleteChapter,
     onDeleteVolume,
+    onBatchDelete,
+    onBatchMerge,
+    clearSelection,
   ]);
 
   /**
@@ -350,6 +448,72 @@ export default function ChapterTree({
     }
     return list;
   }, [filtered, folded, searching]);
+
+  /**
+   * 列表当前可见章节的顺序：Shift 连选按它取区间（折叠 / 搜索过滤后的可见顺序为准）。
+   *
+   * 声明必须排在上面那个 `handleChapterClick` 之后 —— 这里引用的 `rows` 在
+   * 本函数体里更靠下才算出，提前声明会在渲染期读到未初始化的 const。
+   */
+  const visibleChapterIds = useMemo(
+    () =>
+      rows.flatMap((row) => (row.kind === "chapter" ? [row.chapter.id] : [])),
+    [rows],
+  );
+
+  /** 行点击：普通点击切章并退出多选；Ctrl/Cmd 追加；Shift 连选 */
+  const handleChapterClick = useCallback(
+    (chapterId: string, modifiers?: { additive?: boolean; range?: boolean }): void => {
+      if (modifiers?.range && anchorId) {
+        const from = visibleChapterIds.indexOf(anchorId);
+        const to = visibleChapterIds.indexOf(chapterId);
+        if (from >= 0 && to >= 0) {
+          const [start, end] = from <= to ? [from, to] : [to, from];
+          setSelectedIds(new Set(visibleChapterIds.slice(start, end + 1)));
+          return;
+        }
+      }
+      if (modifiers?.additive) {
+        setSelectedIds((current) => {
+          const next = new Set(current);
+          if (next.has(chapterId)) next.delete(chapterId);
+          else next.add(chapterId);
+          return next;
+        });
+        setAnchorId(chapterId);
+        return;
+      }
+      // 普通点击 = 打开这一章：多选是临时态，打开某章即退出
+      setAnchorId(chapterId);
+      if (selectedIds.size > 0) clearSelection();
+      onSelect(chapterId);
+    },
+    [visibleChapterIds, selectedIds, anchorId, clearSelection, onSelect],
+  );
+
+  /** 勾选框：只切换勾选，不动当前章（用户在攒要合并的几章，不该跳来跳去） */
+  const handleToggleSelect = useCallback((chapterId: string): void => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(chapterId)) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
+    });
+    setAnchorId(chapterId);
+  }, []);
+
+  /**
+   * 批量动作的入参顺序 = 全书章节顺序（合并要靠它拼正文）。
+   *
+   * 用**全部**章节而不是当前可见列表：搜索时把某几章过滤掉了，用户并没有
+   * 取消勾选 —— 拿可见列表去拼，底部写着「已选 3 章」却只合并了 2 章。
+   */
+  const selectedInOrder = useMemo(() => {
+    if (selectedIds.size === 0) return [];
+    return groups
+      .flatMap((group) => group.chapters.map((chapter) => chapter.id))
+      .filter((id) => selectedIds.has(id));
+  }, [groups, selectedIds]);
 
   /**
    * 激活章变化 → 列表滚动到该章。
@@ -511,8 +675,11 @@ export default function ChapterTree({
                   chapter={row.chapter}
                   chapterNumber={chapterNumbers.get(row.chapter.id) ?? 0}
                   active={row.chapter.id === activeChapterId}
+                  selected={selectedIds.has(row.chapter.id)}
+                  selectionMode={selectionMode}
+                  onToggleSelect={handleToggleSelect}
                   dragActiveId={drag?.id ?? null}
-                  onSelect={onSelect}
+                  onSelect={handleChapterClick}
                   onToggleStatus={onToggleStatus}
                   onRename={onRenameChapter}
                   onRequestDelete={handleRequestDelete}
@@ -550,40 +717,109 @@ export default function ChapterTree({
           )
         : null}
 
-      <div className="nv-tree__foot">
-        {/* 两键形态对齐交互稿：新章节是主色实底（首日动作，最常按），新卷是描边
-            次要按钮（一书只建几次）。主键按内容宽度收，次键吃满剩余宽度。 */}
-        <Button
-          className="nv-tree__foot-btn nv-tree__foot-btn--primary"
-          onClick={onCreate}
-          data-tour-target="tree-new-chapter"
-        >
-          <PlusOutlined />新章节
-        </Button>
-        <Button
-          className="nv-tree__foot-btn"
-          onClick={onCreateVolume}
-          title="在当前作品末尾新建一卷"
-          data-tour-target="tree-new-volume"
-        >
-          <PlusOutlined />新卷
-        </Button>
-      </div>
+      {/*
+        底部：多选态换成批量操作条。
+        不另开一条浮动工具条 —— 236px 的窄栏里再飘一条会盖住章节行，
+        就地复用 footer 这块「永远在视口底部」的位置。宽度也不变：
+        四个按钮按 12px 字号 + 紧凑内距排一行，够放。
+      */}
+      {selectionMode ? (
+        <div className="nv-tree__batch">
+          <div className="nv-tree__batch-head">
+            <span className="nv-tree__batch-count">已选 {selectedIds.size} 章</span>
+            <Button
+              type="text"
+              size="small"
+              className="nv-tree__batch-cancel"
+              onClick={clearSelection}
+              title="退出多选"
+            >
+              取消
+            </Button>
+          </div>
+          <div className="nv-tree__batch-acts">
+            <Button
+              className="nv-tree__batch-btn"
+              onClick={() => onBatchDuplicate(selectedInOrder)}
+              title="复制选中的章，副本紧跟各自原章之后"
+            >
+              复制
+            </Button>
+            <Button
+              className="nv-tree__batch-btn"
+              disabled={selectedIds.size < 2}
+              title={
+                selectedIds.size < 2
+                  ? "至少选两章才能合并"
+                  : "同卷且相邻的章可以合并成一章"
+              }
+              onClick={() => {
+                // 合并是不可逆的正文拼接（被并的章还能从回收站捞回），先问一句
+                if (selectedInOrder.length >= 2) {
+                  setPendingDelete({
+                    kind: "merge",
+                    id: "",
+                    ids: selectedInOrder,
+                    anchor: null,
+                  });
+                }
+              }}
+            >
+              合并
+            </Button>
+            <Button
+              className="nv-tree__batch-btn nv-tree__batch-btn--danger"
+              onClick={() => {
+                setPendingDelete({
+                  kind: "batch",
+                  id: "",
+                  ids: selectedInOrder,
+                  anchor: null,
+                });
+              }}
+              title="把选中的章移入回收站"
+            >
+              删除
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="nv-tree__foot">
+          {/* 两键形态对齐交互稿：新章节是主色实底（首日动作，最常按），新卷是描边
+              次要按钮（一书只建几次）。主键按内容宽度收，次键吃满剩余宽度。 */}
+          <Button
+            className="nv-tree__foot-btn nv-tree__foot-btn--primary"
+            onClick={onCreate}
+            data-tour-target="tree-new-chapter"
+          >
+            <PlusOutlined />新章节
+          </Button>
+          <Button
+            className="nv-tree__foot-btn"
+            onClick={onCreateVolume}
+            title="在当前作品末尾新建一卷"
+            data-tour-target="tree-new-volume"
+          >
+            <PlusOutlined />新卷
+          </Button>
+        </div>
+      )}
 
       {/*
         删除确认浮层：**全列表唯一一个**，`open` 由 pendingDelete 驱动，
         锚点用被点击的那颗删除按钮。Virtuoso 会在浮层挂载后测量行高，
         浮层本身挂在 portal 上、不参与列表布局，不会引起虚拟列表抖动。
-        章节与卷共用：文案 / 级联说明 / 确认动作由 pendingDeleteAction 给出。
+        章节 / 卷 / 批量删除 / 合并共用：文案、确认键与动作由 pendingDeleteAction 给出。
+        批量动作没有行内锚点（anchor 为 null），锚点元素退到页面底部中央。
       */}
       {pendingDelete && pendingDeleteAction && (
         <Popconfirm
           open
           title={pendingDeleteAction.title}
           description={pendingDeleteAction.description}
-          okText="移入回收站"
+          okText={pendingDeleteAction.okText}
           cancelText="取消"
-          okButtonProps={{ danger: true }}
+          okButtonProps={{ danger: pendingDelete.kind !== "merge" }}
           onConfirm={() => {
             pendingDeleteAction.onConfirm();
             setPendingDelete(null);
@@ -592,7 +828,10 @@ export default function ChapterTree({
         >
           {/* 定位锚点：用被点删除按钮当时的视口坐标做一个固定定位的占位元素。
               行已被虚拟滚动回收也不影响 —— 浮层指向的是用户点击时的位置 */}
-          <span className="nv-tree__del-anchor" style={deleteAnchorStyle} />
+          <span
+            className="nv-tree__del-anchor"
+            style={deleteAnchorStyle ?? BATCH_ANCHOR_STYLE}
+          />
         </Popconfirm>
       )}
     </div>

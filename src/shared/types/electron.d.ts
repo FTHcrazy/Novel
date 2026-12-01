@@ -391,7 +391,13 @@ export interface NovelBundleDTO {
   settings: NovelSettingCategoryDTO[]
   notes: NovelNoteDTO[]
   outlineEntries: NovelOutlineEntryDTO[]
-  recovery: { snapshotTime: number; deltaWords: number } | null
+  recovery: {
+    snapshotTime: number
+    deltaWords: number
+    /** 快照与正文不一致的那一章：横幅「查看快照」据此直达 */
+    chapterId: string
+    chapterTitle: string
+  } | null
 }
 
 // ── 行囊 CharacterPack DTO（与 electron/handlers/novel/novel-pack-handlers.ts 保持一致） ──
@@ -832,6 +838,24 @@ export interface NovelBackupRestoreResult {
   safetyCopy: string
 }
 
+/** 自动备份文件（启动 / 退出各留一份，滚动保留） */
+export interface NovelAutoBackupSummaryDTO {
+  fileName: string
+  /** 绝对路径：恢复时原样回传给 restoreBackup */
+  path: string
+  /** 备份时刻（取自文件名，ms；不用 mtime —— 复制 / 同步会改写它） */
+  createdAt: number
+  bytes: number
+}
+
+export interface NovelAutoBackupListResult {
+  items: NovelAutoBackupSummaryDTO[]
+  /** 保留份数（UI 文案用） */
+  keep: number
+  /** 备份目录；未登录 / 库未就绪时为空串 */
+  dir: string
+}
+
 /** 回收站条目类型（2026-11 起含要素：O-13b；大纲草稿：outline-plan-spec v7.1） */
 export type NovelTrashKind = "work" | "volume" | "chapter" | "entity" | "outline"
 
@@ -1190,6 +1214,10 @@ export interface ElectronAPI {
     pickBackup: () => Promise<NovelBackupPickResult>
     /** 用备份包覆盖整库（先自动留底，失败回滚） */
     restoreBackup: (filePath: string) => Promise<NovelBackupRestoreResult>
+    /** 已落盘的自动备份（启动 / 退出各留一份，滚动保留；新的在前） */
+    listAutoBackups: () => Promise<NovelAutoBackupListResult>
+    /** 立刻补一份自动备份（数据安全面板的「现在存一份」） */
+    createAutoBackup: () => Promise<NovelAutoBackupSummaryDTO>
     /** 一键重置为模板书籍（调试）：清空全部 novel_* 表并重新播种，返回摘要 */
     resetTemplate: () => Promise<{ volumes: number; chapters: number; words: number; entities: number }>
     saveChapter: (id: string, content: string, wordCount: number) => Promise<boolean>
@@ -1204,6 +1232,38 @@ export interface ElectronAPI {
     saveChapterOutline: (id: string, note: string) => Promise<boolean>
     saveChapterSummary: (id: string, payload: { summary: string; model?: string; batch?: string }) => Promise<boolean>
     saveChapterOrder: (updates: Array<{ id: string; sort: number; volumeId: string }>) => Promise<boolean>
+    /**
+     * 拆章（单事务）：光标前的正文留在原章，光标后的另起一章插到它后面。
+     *
+     * 前段 / 后段由渲染层切好传入（编辑器里的草稿才是最新正文，库里可能还差
+     * 最后几个字）；主进程只保证两段同时落库、新章插在原章之后。
+     */
+    splitChapter: (payload: {
+      chapterId: string
+      head: { content: string; wordCount: number }
+      tail: { id: string; title: string; content: string; wordCount: number }
+    }) => Promise<boolean>
+    /** 复制章节（单事务）：每份副本紧跟自己的原章之后 */
+    duplicateChapters: (
+      items: Array<{
+        afterId: string
+        id: string
+        title: string
+        content: string
+        wordCount: number
+      }>,
+    ) => Promise<boolean>
+    /**
+     * 合并章节（单事务）：保留第一章并写入拼好的正文，其余章移入回收站。
+     *
+     * 走软删除：合错了还能在回收站里把被并掉的章捞回来。
+     */
+    mergeChapters: (payload: {
+      keptId: string
+      content: string
+      wordCount: number
+      removedIds: string[]
+    }) => Promise<boolean>
     addVolume: (volume: NovelVolumeDTO) => Promise<boolean>
     renameVolume: (id: string, name: string) => Promise<boolean>
     saveVolumeOrder: (updates: Array<{ id: string; sort: number }>) => Promise<boolean>

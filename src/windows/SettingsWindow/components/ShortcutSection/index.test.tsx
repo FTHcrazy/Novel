@@ -5,6 +5,7 @@ import {
   DEFAULT_BINDINGS,
   resetShortcutStoreForTest,
   setShortcutConfig,
+  SHORTCUTS,
 } from "@/shared/shortcuts";
 import ShortcutSection from "./index";
 
@@ -65,8 +66,11 @@ describe("ShortcutSection", () => {
     for (const title of ["写作", "导航与视图", "面板", "窗口"]) {
       expect(screen.getByText(title)).toBeTruthy();
     }
-    // 2.57.0 起多一行「阅读模式」（F12），10 = SHORTCUTS 里可展示的全部动作
-    expect(container.querySelectorAll(".settings-shortcut__row")).toHaveLength(10);
+    // 不写死行数：注册表每加一个动作这里都要跟着改，早晚漏一次（「打开大纲工作台」
+    // 加进来时就漏了，断言一直红着）。行数就等于 SHORTCUTS 的长度 —— 组件未做任何过滤。
+    expect(container.querySelectorAll(".settings-shortcut__row")).toHaveLength(
+      SHORTCUTS.length,
+    );
   });
 
   it("Esc 不可修改（协议键），按钮为禁用态", () => {

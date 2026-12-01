@@ -820,6 +820,80 @@ export function previewChapterToVolume(
   );
 }
 
+/**
+ * 复制 / 拆章的落位预览：把若干新章各自插到原章**之后**。
+ *
+ * 与拖拽重排的区别：这里一次可能插入多章，且每章跟着自己的原章走。
+ * 按卷分组处理——先把该卷现有章节按 sort 排好，逐个把新章插到原章后面
+ * （同一次调用里多条都落在同一卷时，后一条能看见前一条刚插进去的副本），
+ * 最后用 `buildSortOrder` 把整卷重排成 1..n。
+ *
+ * `sort` 必须重排而不是「原 sort + 1」：同一位置连插两章时，
+ * 全给 `origin.sort + 1` 会撞成同一个 sort，两章的先后就由数组顺序碰运气。
+ */
+export function previewInsertAfterOrigin(
+  chapters: NovelChapter[],
+  inserts: ReadonlyArray<{ afterId: string; chapter: NovelChapter }>,
+): NovelChapter[] {
+  if (inserts.length === 0) return chapters;
+  const originVolume = new Map<string, string>();
+  for (const item of inserts) {
+    const origin = chapters.find((chapter) => chapter.id === item.afterId);
+    if (origin) originVolume.set(item.chapter.id, origin.volumeId);
+  }
+  if (originVolume.size === 0) return chapters;
+
+  /** 卷 id → 该卷排好序的章节（含陆续插入的副本） */
+  const lanes = new Map<string, NovelChapter[]>();
+  for (const chapter of chapters) {
+    if (!originVolume.has(chapter.id)) {
+      const lane = lanes.get(chapter.volumeId);
+      if (lane) lane.push(chapter);
+      else lanes.set(chapter.volumeId, [chapter]);
+    }
+  }
+  for (const lane of lanes.values()) lane.sort((a, b) => a.sort - b.sort);
+
+  /**
+   * 同一原章后连插多条时的落位偏移。
+   *
+   * 每次 recompute 都把新章插到「原章 + 已插入条数」的位置，插入顺序才和
+   * 传进来的顺序一致；否则后一条会挤到前一条前面，复制多章的结果是反的。
+   */
+  const insertedAfter = new Map<string, number>();
+  for (const item of inserts) {
+    const volumeId = originVolume.get(item.chapter.id);
+    if (!volumeId) continue;
+    const lane = lanes.get(volumeId);
+    if (!lane) continue;
+    const at = lane.findIndex((chapter) => chapter.id === item.afterId);
+    if (at < 0) continue;
+    const offset = insertedAfter.get(item.afterId) ?? 0;
+    lane.splice(at + 1 + offset, 0, item.chapter);
+    insertedAfter.set(item.afterId, offset + 1);
+  }
+
+  /** 新 sort 表：逐卷按当前顺序重排 */
+  const nextSort = new Map<string, number>();
+  for (const lane of lanes.values()) {
+    for (const [id, sort] of buildSortOrder(lane)) nextSort.set(id, sort);
+  }
+
+  const inserted = inserts.map((item) => item.chapter);
+  return [
+    ...chapters.map((chapter) => {
+      const sort = nextSort.get(chapter.id);
+      return sort === undefined || sort === chapter.sort
+        ? chapter
+        : { ...chapter, sort };
+    }),
+    ...inserted.map((chapter) => ({
+      ...chapter,
+      sort: nextSort.get(chapter.id) ?? chapter.sort,
+    })),
+  ];
+}
+
 /** 卷拖到卷头：重排卷顺序 */
 export function previewVolumeReorder(
   volumes: NovelVolume[],

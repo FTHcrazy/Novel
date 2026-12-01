@@ -42,6 +42,7 @@ import { registerNovelGlobalSettingHandlers } from "./handlers/novel/novel-globa
 import { registerNovelGraphHandlers } from "./handlers/novel/novel-graph-handlers";
 import { registerNovelExportHandlers } from "./handlers/novel/novel-export-handlers";
 import { registerNovelDbBridge } from "./novel/novel-db";
+import { maybeAutoBackupOnQuit } from "./novel/novel-backup-service";
 import { registerMapDbBridge } from "./map/map-db";
 import { registerMapHandlers } from "./handlers/map/map-handlers";
 import { FEATURE_MAP_WINDOW } from "./feature-flags";
@@ -1686,6 +1687,10 @@ app.on("will-quit", () => {
   // 所有窗口已销毁、渲染层全部下线 —— 此时关库才是安全的最后一步。
   // 放在 before-quit 曾导致行囊「保存并退出」时库已关闭（保存必然失败）。
   log("info", "main", "app", "应用退出");
+  // 退出前补一份自动备份：此时正文已全部落库（窗口都没了，不会再有保存进来），
+  // 同步写盘才有意义 —— 异步任务在 will-quit 之后不保证跑完。
+  // 必须早于 closeDb()，且内部只在「距上一份超过间隔」时才真正打包。
+  maybeAutoBackupOnQuit();
   // 先 flush 日志再关库：关库过程中的异常仍希望留在文件里
   closeLogger();
   closeDb();

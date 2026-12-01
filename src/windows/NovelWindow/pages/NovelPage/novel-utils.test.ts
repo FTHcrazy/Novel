@@ -35,6 +35,7 @@ import {
   patchOutlineEntry,
   previewChapterReorder,
   previewChapterToVolume,
+  previewInsertAfterOrigin,
   previewVolumeReorder,
   putChapterPosition,
   replaceTextOccurrences,
@@ -556,6 +557,62 @@ describe("重排预览纯函数", () => {
     expect(next.find((v) => v.id === "v1")?.sort).toBe(2);
     expect(next.find((v) => v.id === "v2")?.sort).toBe(1);
     expect(previewVolumeReorder(volumes, "v1", "v1")).toBe(volumes);
+  });
+
+  /**
+   * 复制 / 拆章的落位：新章紧跟原章之后，同卷 sort 重排成 1..n。
+   *
+   * 重点在「同一位置连插两章」—— 早先按「原 sort + 1」算，两章会撞成同一个
+   * sort，谁在前面就看数组顺序了。
+   */
+  const sortOf = (list: NovelChapter[], id: string): number =>
+    list.find((item) => item.id === id)?.sort ?? -1;
+  const orderedIds = (list: NovelChapter[], volumeId: string): string[] =>
+    list
+      .filter((item) => item.volumeId === volumeId)
+      .sort((a, b) => a.sort - b.sort)
+      .map((item) => item.id);
+
+  it("previewInsertAfterOrigin 副本插到原章之后，卷内 sort 连续", () => {
+    const copy = chapter("c1x", "v1", 99);
+    const next = previewInsertAfterOrigin(chapters, [
+      { afterId: "c1", chapter: copy },
+    ]);
+    expect(orderedIds(next, "v1")).toEqual(["c1", "c1x", "c2"]);
+    expect(sortOf(next, "c1")).toBe(1);
+    expect(sortOf(next, "c1x")).toBe(2);
+    expect(sortOf(next, "c2")).toBe(3);
+  });
+
+  it("同一原章后连插两章：按传入顺序排开，不撞 sort", () => {
+    const next = previewInsertAfterOrigin(chapters, [
+      { afterId: "c1", chapter: chapter("a", "v1", 99) },
+      { afterId: "c1", chapter: chapter("b", "v1", 99) },
+    ]);
+    expect(orderedIds(next, "v1")).toEqual(["c1", "a", "b", "c2"]);
+    expect(new Set(next.filter((c) => c.volumeId === "v1").map((c) => c.sort)).size).toBe(
+      4,
+    );
+  });
+
+  it("末尾章之后插入：落在卷末，不动别的卷", () => {
+    const next = previewInsertAfterOrigin(chapters, [
+      { afterId: "c2", chapter: chapter("c2x", "v1", 99) },
+    ]);
+    expect(orderedIds(next, "v1")).toEqual(["c1", "c2", "c2x"]);
+    // v2 的章一个都没动（连对象引用都没换）
+    expect(next.filter((c) => c.volumeId === "v2")).toEqual(
+      chapters.filter((c) => c.volumeId === "v2"),
+    );
+  });
+
+  it("原章不存在 / 空插入列表时原样返回", () => {
+    expect(previewInsertAfterOrigin(chapters, [])).toBe(chapters);
+    expect(
+      previewInsertAfterOrigin(chapters, [
+        { afterId: "nope", chapter: chapter("x", "v1", 99) },
+      ]),
+    ).toBe(chapters);
   });
 });
 

@@ -304,6 +304,10 @@ export interface NovelSettingCategoryDto {
 export interface NovelRecoveryDto {
   snapshotTime: number;
   deltaWords: number;
+  /** 出现「快照与正文不一致」的那一章（横幅据此直达该章快照，见 RestoreBanner） */
+  chapterId: string;
+  /** 章标题（空串 = 未命名，横幅回退成「当前章」） */
+  chapterTitle: string;
 }
 
 export interface NovelBundleDto {
@@ -578,15 +582,22 @@ function buildRecovery(): NovelRecoveryDto | null {
   // 配合 idx_novel_snapshots_created 从最新往回扫，命中第一条即停。
   const mismatch = dbGet(
     `SELECT s.created_at AS snapshot_time, s.word_count AS snapshot_words,
-            c.word_count AS chapter_words
+            c.word_count AS chapter_words, c.id AS chapter_id, c.title AS chapter_title
        FROM novel_snapshots s
        JOIN novel_chapters c ON c.id = s.chapter_id
       WHERE s.created_at >= ?
+        AND c.deleted_at IS NULL
         AND c.content <> s.content
       ORDER BY s.created_at DESC LIMIT 1`,
     [Date.now() - RECOVERY_SNAPSHOT_WINDOW_MS],
   ) as
-    | { snapshot_time: number; snapshot_words: number; chapter_words: number }
+    | {
+        snapshot_time: number;
+        snapshot_words: number;
+        chapter_words: number;
+        chapter_id: string;
+        chapter_title: string | null;
+      }
     | undefined;
   if (!mismatch) return null;
 
@@ -595,7 +606,14 @@ function buildRecovery(): NovelRecoveryDto | null {
 
   return {
     snapshotTime: mismatch.snapshot_time,
-    deltaWords: Math.max(0, mismatch.chapter_words - mismatch.snapshot_words),
+    /*
+     * 取**绝对值**：横幅要说的是「快照与正文差了多少字」，删稿同样是需要
+     * 用户核对的分歧。此前取 max(0, 正文 - 快照) 只在「写多了」时才非零，
+     * 删掉半章后反而显示 0 字差异，看起来像「没什么要恢复的」。
+     */
+    deltaWords: Math.abs(mismatch.chapter_words - mismatch.snapshot_words),
+    chapterId: mismatch.chapter_id,
+    chapterTitle: mismatch.chapter_title ?? "",
   };
 }
 
@@ -1735,6 +1753,188 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
     apply();
     return true;
   });
+
+  /*
+   * ── 章节写操作三件套：复制 / 拆章 / 合并（P1）────────────────────────
+   *
+   * 三条通道的共同点：**一次点击要动好几行**（改正文 + 插新章 + 挪 sort，
+   * 或者改正文 + 软删若干章）。分几次 IPC 落库，中途失败就留下「正文改了、
+   * 新章没建」这种半截状态，作者既看不出发生了什么，也没法自己收拾。
+   * 所以一律单事务。
+   *
+   * 正文字数与正文内容**由渲染层算好传进来**，主进程不重算：
+   * 字数的唯一口径在 `src/shared/novel/word-count.ts`（按码点），主进程这边
+   * 只有一份「按码元」的老实现（novel-template 里的），两边算出来的数会差
+   * 星平面字符那 1 个字。拆章前后同一个章的字数不该因为过了趟主进程就变。
+   *
+   * 插入位置用「落在哪个原章之后」表达（afterId），不传 sort：
+   * 渲染层手里的 sort 可能已经过期（另一端刚重排过），主进程现读现算才准。
+   */
+  type InsertAfterInput = {
+    /** 原章 id：新章插到它后面 */
+    afterId: string;
+    id: string;
+    title: string;
+    content: string;
+    wordCount: number;
+  };
+
+  /** 把 from 之后（不含）的同卷章节整体后挪一位，给新章让位 */
+  const shiftSortsAfter = (volumeId: string, sort: number): void => {
+    dbRun(
+      "UPDATE novel_chapters SET sort = sort + 1 WHERE volume_id = ? AND sort > ? AND deleted_at IS NULL",
+      [volumeId, sort],
+    );
+  };
+
+  /** 读原章的落位信息；不存在 / 已进回收站返回 null（调用方负责报错） */
+  const readChapterSlot = (
+    id: string,
+  ): { workId: string; volumeId: string; sort: number; status: string } | null => {
+    const row = dbGet(
+      "SELECT work_id, volume_id, sort, status FROM novel_chapters WHERE id = ? AND deleted_at IS NULL",
+      [id],
+    ) as
+      | { work_id: string; volume_id: string; sort: number; status: string }
+      | undefined;
+    return row
+      ? {
+          workId: row.work_id,
+          volumeId: row.volume_id,
+          sort: row.sort,
+          status: row.status,
+        }
+      : null;
+  };
+
+  const insertChapterAfter = (slot: { workId: string; volumeId: string; sort: number }, item: {
+    id: string;
+    title: string;
+    content: string;
+    wordCount: number;
+  }): void => {
+    shiftSortsAfter(slot.volumeId, slot.sort);
+    dbRun(
+      `INSERT INTO novel_chapters (id, work_id, volume_id, title, content, word_count, status, sort, outline_note, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, NULL, ?)`,
+      [
+        item.id,
+        slot.workId,
+        slot.volumeId,
+        item.title,
+        item.content,
+        item.wordCount,
+        slot.sort + 1,
+        Date.now(),
+      ],
+    );
+  };
+
+  /**
+   * 拆章：把一章按偏移切成两章（光标前留原章，光标后另起新章）。
+   *
+   * 前段 / 后段都由渲染层切好传进来（它手里才有编辑器里的**最新草稿**，
+   * 库里的正文可能还差最后几个字）。这里只负责「两段同时落库 + 新章插到
+   * 原章之后」这一件事的原子性。
+   */
+  ipcMain.handle(
+    "novel-chapter-split",
+    (
+      _event,
+      payload: {
+        chapterId: string;
+        head: { content: string; wordCount: number };
+        tail: { id: string; title: string; content: string; wordCount: number };
+      },
+    ): boolean => {
+      if (!requireReady()) return false;
+      const slot = readChapterSlot(payload?.chapterId ?? "");
+      if (!slot) return false;
+      const tail = payload?.tail;
+      const head = payload?.head;
+      if (!tail?.id || tail.id === payload.chapterId) return false;
+      if (typeof head?.content !== "string") return false;
+
+      const db = getDb();
+      const apply = db.transaction(() => {
+        insertChapterAfter(slot, tail);
+        dbRun(
+          "UPDATE novel_chapters SET content = ?, word_count = ?, updated_at = ? WHERE id = ?",
+          [head.content, head.wordCount, Date.now(), payload.chapterId],
+        );
+      });
+      apply();
+      return true;
+    },
+  );
+
+  /**
+   * 复制章节：每份副本紧跟自己的原章之后。
+   *
+   * 事务内**逐条现读**原章 sort 再挪位，所以调用方传进来的顺序无关紧要；
+   * 多条复制也不会互相踩（前一条插入只影响 sort 比它大的行，后一条的原章
+   * 会重新读到挪过之后的 sort）。
+   */
+  ipcMain.handle(
+    "novel-chapter-duplicate",
+    (_event, items: InsertAfterInput[]): boolean => {
+      if (!requireReady()) return false;
+      if (!Array.isArray(items) || items.length === 0) return false;
+      const db = getDb();
+      const apply = db.transaction(() => {
+        for (const item of items) {
+          if (!item?.id || !item.afterId || item.id === item.afterId) continue;
+          const slot = readChapterSlot(item.afterId);
+          if (!slot) continue;
+          insertChapterAfter(slot, item);
+        }
+      });
+      apply();
+      return true;
+    },
+  );
+
+  /**
+   * 合并章节：保留第一章并写入拼好的正文，其余章移入回收站。
+   *
+   * 走软删除而不是物理删：合并拆错了还能在回收站里把被并掉的章捞回来
+   * （正文原样保留）。sort 不压缩 —— 排序只按 sort 大小，空洞不影响顺序，
+   * 却能省掉一次「把整卷几百行全部重写」。
+   */
+  ipcMain.handle(
+    "novel-chapter-merge",
+    (
+      _event,
+      payload: {
+        keptId: string;
+        content: string;
+        wordCount: number;
+        removedIds: string[];
+      },
+    ): boolean => {
+      if (!requireReady()) return false;
+      const removed = (payload?.removedIds ?? []).filter(
+        (id) => typeof id === "string" && id && id !== payload.keptId,
+      );
+      const db = getDb();
+      const apply = db.transaction(() => {
+        const hit = dbRun(
+          "UPDATE novel_chapters SET content = ?, word_count = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+          [payload.content, payload.wordCount, Date.now(), payload.keptId],
+        ).changes;
+        if (hit === 0) return false;
+        const now = Date.now();
+        for (const id of removed) {
+          dbRun(
+            "UPDATE novel_chapters SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+            [now, id],
+          );
+        }
+        return true;
+      });
+      return apply() === true;
+    },
+  );
 
   // 新建卷
   ipcMain.handle("novel-volume-add", (_event, volume: NovelVolumeDto) => {

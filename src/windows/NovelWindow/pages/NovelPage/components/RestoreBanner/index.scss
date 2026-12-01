@@ -1,4 +1,4 @@
-// 「知道了」由 antd `Button` 承载（AGENTS §6.1.2）：先清零组件级变量再声明；
+// 「查看快照 / 知道了」由 antd `Button` 承载（AGENTS §6.1.2）：先清零组件级变量再声明；
 // 底色 / 字色写成变量，自写 `:hover` 压不过 antd 的状态规则（0,4,0）
 @use "../../../../../../shared/styles/widget" as widget;
 
@@ -24,11 +24,11 @@
     white-space: nowrap;
   }
 
-  &__ack.ant-btn {
+  &__act.ant-btn {
     @include widget.ant-button-reset;
     --ant-control-height: auto;
     /* 原生 button 的 UA 内边距是 1px 6px，清零后要还回来，否则
-       「知道了」会贴到横幅右边缘（横幅自身 padding 只留 14px） */
+       按钮会贴到横幅右边缘（横幅自身 padding 只留 14px） */
     --ant-button-padding-inline: 6px;
     --ant-button-content-font-size: 12px;
     --ant-border-radius: 4px;
@@ -41,7 +41,6 @@
     --ant-button-default-shadow: none;
 
     /* antd 不接管的属性 */
-    margin-left: auto;
     flex: none;
     text-decoration: underline;
     opacity: 0.85;
@@ -49,12 +48,18 @@
     transition: opacity var(--app-t-fast) var(--app-ease-standard);
   }
 
+  /* 两颗动作按钮整体靠右：只让**第一颗**吃掉剩余空间。
+     两颗都写 `margin-left: auto` 会把空隙劈成两半，中间凭空多出一段空白。 */
+  &__act:first-of-type {
+    margin-left: auto;
+  }
+
   /* 只改 opacity：它不是组件库接管的属性，留给属性规则即可 */
-  &__ack:hover {
+  &__act:hover {
     opacity: 1;
   }
 
-  &__ack:focus-visible {
+  &__act:focus-visible {
     outline: 2px solid var(--app-primary);
     outline-offset: 2px;
     border-radius: 4px;

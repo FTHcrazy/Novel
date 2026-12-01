@@ -187,6 +187,85 @@
     flex: none;
     font-weight: 600;
   }
+
+  /* ── 多选批量条（多选态顶替 footer 位置）──
+     就占 footer 那块地，不再飘一条浮层：236px 的窄栏里浮动工具条会压住章节行。
+     一行放三个动作键（复制 / 合并 / 删除）+ 上排「已选 N 章 · 取消」，
+     总高比原 footer 高一档，但换来了批量能力，且列表只少滚动 40px */
+  &__batch {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-top: 1px solid var(--app-border);
+    background: var(--app-surface-alt);
+  }
+
+  &__batch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  &__batch-count {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--app-text);
+  }
+
+  /* 取消键用 antd 的 text 型按钮：窗口内禁止自绘原生 <button>（novel-ui-kit 守卫） */
+  &__batch-cancel.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 20px;
+    --ant-button-padding-inline: 4px;
+    --ant-button-content-font-size: 12px;
+    --ant-border-radius: var(--app-radius-item);
+    --ant-button-text-hover-bg: transparent;
+    --ant-button-text-hover-color: var(--app-primary);
+    --ant-button-text-color: var(--app-text-muted);
+
+    flex: none;
+    font-weight: 500;
+  }
+
+  &__batch-acts {
+    display: flex;
+    gap: 6px;
+  }
+
+  &__batch-btn.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 26px;
+    --ant-button-padding-inline: 4px;
+    --ant-button-content-font-size: 12px;
+    --ant-border-radius: var(--app-radius-item);
+    --ant-button-default-bg: var(--app-surface);
+    --ant-button-default-color: var(--app-text-secondary-strong);
+    --ant-button-default-border-color: var(--app-border);
+    --ant-button-default-hover-bg: var(--app-surface-hover);
+    --ant-button-default-hover-color: var(--app-text-strong);
+    --ant-button-default-hover-border-color: var(--app-border-strong);
+    --ant-button-default-active-bg: var(--app-surface-hover);
+    --ant-button-default-active-color: var(--app-text-strong);
+    --ant-button-default-active-border-color: var(--app-border-strong);
+    --ant-button-default-shadow: none;
+
+    flex: 1;
+    min-width: 0;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  /* 删除键用危险色描边：三个键等宽并排时，只有它需要「先看清再点」 */
+  &__batch-btn--danger.ant-btn {
+    --ant-button-default-color: var(--app-error);
+    --ant-button-default-border-color: var(--app-error);
+    --ant-button-default-hover-color: var(--app-primary-contrast);
+    --ant-button-default-hover-bg: var(--app-error);
+    --ant-button-default-hover-border-color: var(--app-error);
+  }
 }
 
 /* 拖拽随动浮层（@dnd-kit DragOverlay，1.39.1）。

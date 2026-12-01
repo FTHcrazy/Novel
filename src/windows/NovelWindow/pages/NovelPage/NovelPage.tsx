@@ -160,9 +160,13 @@ export default function NovelPage({
     handleRollback,
     handleOpenEntity,
     handleRestoreRecovery,
+    handleBatchDeleteChapters,
+    handleDuplicateChapters,
+    handleMergeChapters,
     ctxMenu,
     handleEditorContextMenu,
     closeCtxMenu,
+    handleCtxSplit,
     handleCtxMark,
     handleCtxToPack,
     polish,
@@ -451,6 +455,19 @@ export default function NovelPage({
     if (!view.snapshotOpen || !activeChapterId) return;
     void loadSnapshots(activeChapterId);
   }, [view.snapshotOpen, activeChapterId, loadSnapshots]);
+
+  /**
+   * 崩溃恢复横幅的「查看快照」：切到出问题的那一章 → 展开快照抽屉 → 收起横幅。
+   *
+   * 三件事必须一起做：只开抽屉而不切章，用户看到的是「当前章还没有快照」，
+   * 会把这条提示当成误报；不收起横幅，则他在核对完之后还得再关一次。
+   */
+  const handleOpenRecoverySnapshots = useCallback((): void => {
+    const chapterId = data.recovery?.chapterId;
+    if (chapterId) data.selectChapter(chapterId);
+    view.openSnapshot();
+    handleRestoreRecovery();
+  }, [data, view, handleRestoreRecovery]);
 
   /**
    * 出场章数索引交给 store（渲染后同步）：
@@ -747,6 +764,7 @@ export default function NovelPage({
             <RestoreBanner
               recovery={data.recovery}
               onAcknowledge={handleRestoreRecovery}
+              onOpenSnapshots={handleOpenRecoverySnapshots}
             />
           )}
           <NovelTopBar
@@ -805,6 +823,9 @@ export default function NovelPage({
             onCreateVolume={handleNewVolume}
             onRenameChapter={data.renameChapter}
             onDeleteChapter={handleDeleteChapter}
+            onBatchDuplicate={(ids) => void handleDuplicateChapters(ids)}
+            onBatchMerge={(ids) => void handleMergeChapters(ids)}
+            onBatchDelete={handleBatchDeleteChapters}
             onReorderChapter={handleReorderChapter}
             onMoveChapterToVolume={handleMoveChapterToVolume}
             onReorderVolume={handleReorderVolume}
@@ -897,12 +918,18 @@ export default function NovelPage({
                 />
               )}
 
-            {/* 选区右键菜单：文本变换 / 记入行囊 / 新建资料卡（REQ-062 已下线「绑定到现有资料卡」） */}
-            {editor.selection && ctxMenu && (
+            {/* 正文右键菜单：章节操作（拆章）+ 选区类操作（润色 / 行囊 / 建卡）。
+                没有选区时也弹 —— 「在此处拆章」正是那时才用得上。 */}
+            {/* 阅读模式 + 没选区 → 整个菜单没有可做的事（唯一的拆章项也会被藏掉），
+                索性不弹，免得弹出一个只剩提示语的空壳 */}
+            {ctxMenu && (editor.selection || !editor.settings.readMode) && (
               <EntityContextMenu
                 x={ctxMenu.x}
                 y={ctxMenu.y}
-                text={editor.selection.text}
+                text={editor.selection?.text ?? ""}
+                pos={ctxMenu.pos}
+                onSplit={handleCtxSplit}
+                readOnly={editor.settings.readMode}
                 onAddToPack={() => void handleCtxToPack()}
                 onMark={handleCtxMark}
                 onPolish={handleCtxPolish}
