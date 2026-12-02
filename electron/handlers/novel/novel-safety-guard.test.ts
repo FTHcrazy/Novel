@@ -11,14 +11,27 @@
  * 同先例：`novel-write-guard.test.ts`（源码断言，因为 better-sqlite3 的 native
  * 在 vitest 下 require 就抛）。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/novel/novel-handlers.ts"),
-  "utf8",
-);
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
+
+const HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers");
 const SAFETY = readFileSync(
   resolve(process.cwd(), "electron/handlers/novel/novel-safety-handlers.ts"),
   "utf8",
@@ -273,5 +286,26 @@ describe("作品题材：可空字段的全链路（守卫）", () => {
     expect(channelBody(HANDLERS, "novel-work-set-genre")).toContain(
       "normalizeGenre(genre)",
     );
+  });
+});
+
+describe("恢复路径来源约束（P0-S2 安全修复守卫）", () => {
+  it("novel-backup-restore 只接受对话框选出的包或自动备份目录内的 zip", () => {
+    // 「选包」通道必须记账，恢复通道只认账
+    expect(SAFETY).toContain("lastPickedRestorePath = filePath");
+    // 来源对账：精确匹配 或 自动备份目录前缀 + zip 扩展名，二者必居其一
+    expect(SAFETY).toMatch(
+      /abs !== lastPickedRestorePath && !fromAuto/,
+    );
+    expect(SAFETY).toMatch(/abs\.startsWith\(getAutoBackupDir\(email\) \+ path\.sep\)/);
+    expect(SAFETY).toMatch(/toLowerCase\(\)\.endsWith\("\.zip"\)/);
+    // 恢复成功后清账：同一路径不允许反复触发整库覆盖
+    expect(SAFETY).toContain("lastPickedRestorePath = null");
+    // 校验必须发生在读包之前（readFileSync(abs) 之前就该拒绝）
+    const gate = SAFETY.indexOf("abs !== lastPickedRestorePath && !fromAuto");
+    const load = SAFETY.indexOf("JSZip.loadAsync(fs.readFileSync(abs))");
+    expect(gate).toBeGreaterThan(-1);
+    expect(load).toBeGreaterThan(-1);
+    expect(gate < load, "来源校验必须先于读包").toBe(true);
   });
 });

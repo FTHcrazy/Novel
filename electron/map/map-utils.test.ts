@@ -5,6 +5,7 @@ import {
   MAP_TITLE_MAX,
   createMapDocId,
   isRevConflict,
+  isValidMapDocId,
   normalizeMapTitle,
   parseViewport,
   revisionsToDrop,
@@ -101,5 +102,25 @@ describe("缩略图转 data URL", () => {
 describe("文档 id", () => {
   it("带 mp_ 前缀（与 el_ / lb_ / sm_ 同一命名体系）", () => {
     expect(createMapDocId("abc")).toBe("mp_abc");
+  });
+});
+
+describe("文档 id 白名单（P0-S1 安全修复）", () => {
+  it("接受主进程 createMapDocId(randomUUID()) 的形态", () => {
+    expect(
+      isValidMapDocId("mp_3b241101-7f6d-4d1e-a9c2-8e1f0a2b3c4d"),
+    ).toBe(true);
+    expect(isValidMapDocId("MP_3B241101-7F6D-4D1E-A9C2-8E1F0A2B3C4D")).toBe(true);
+  });
+
+  it("拒绝路径穿越与任意字符串（docId 会拼进 rmSync 的目录路径）", () => {
+    expect(isValidMapDocId("../../Downloads")).toBe(false);
+    expect(isValidMapDocId("mp_../../secret")).toBe(false);
+    expect(isValidMapDocId("mp_")).toBe(false);
+    expect(isValidMapDocId("mp_short")).toBe(false);
+    expect(isValidMapDocId("")).toBe(false);
+    expect(isValidMapDocId(123)).toBe(false);
+    expect(isValidMapDocId(null)).toBe(false);
+    expect(isValidMapDocId(undefined)).toBe(false);
   });
 });

@@ -9,9 +9,25 @@
  *
  * 用源码断言：better-sqlite3 的 native 按 Electron ABI 编译，node 下起不了真库。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 const read = (relative: string): string =>
   readFileSync(path.resolve(process.cwd(), relative), "utf8");
@@ -20,7 +36,7 @@ const stripComments = (source: string): string =>
   source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 
 const DB = stripComments(read("electron/novel/novel-db.ts"));
-const HANDLERS = stripComments(read("electron/handlers/novel/novel-handlers.ts"));
+const HANDLERS = stripComments(readHandlerSources("electron/handlers/novel/novel-handlers"));
 const SAFETY = stripComments(read("electron/handlers/novel/novel-safety-handlers.ts"));
 
 describe("novel_entities.deleted_at（软删除字段）", () => {

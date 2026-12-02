@@ -537,7 +537,7 @@ Lottie：首选「哨兵色占位 → 运行时替换为 `--app-*` 并监听 `da
 
 ### 6.2.2 文件体量与拆分（强制）
 
-**行数上限**：单源文件 **≤1000 行**；从巨型文件拆出的领域文件 **≤600 行**。上限由守卫测试钉死（NovelPage 见 `novel-page-size-guard.test.ts`，MapWindow 见 `map-layer-guard.test.ts`）：拆完一块就把对应数字改成新行数 —— **只许降、不许升**，为过测试而调高天花板等于拆掉闸门。有守卫覆盖的文件在超限前就要拆；新增大文件应同步登记进守卫清单。
+**行数上限**：单源文件 **≤1000 行**；从巨型文件拆出的领域文件 **≤600 行**。上限由守卫测试钉死（渲染进程：NovelPage 见 `novel-page-size-guard.test.ts`，MapWindow 见 `map-layer-guard.test.ts`；主进程：`electron/source-size-guard.test.ts` 规则式覆盖 `electron/` 与 `electron/handlers/` 全部源文件，历史巨型文件的既有体量以 `PINNED_CEILINGS` 钉死只降不升）：拆完一块就把对应数字改成新行数 —— **只许降、不许升**，为过测试而调高天花板等于拆掉闸门。有守卫覆盖的文件在超限前就要拆；新增大文件应同步登记进守卫清单。主进程 handler 按域拆分后，`novel-handlers.ts` / `novel-pack-handlers.ts` / `outline-handlers.ts` / `ai-handlers.ts` 只做**域注册汇聚**（外壳内禁止出现 `ipcMain.handle`，由 source-size-guard 断言），实现与 SQL 在同目录 `*-handlers-<域>.ts`。
 
 **拆分原则**（按顺序判）：
 

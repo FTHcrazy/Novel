@@ -12,15 +12,28 @@
  * - `avgDurationMs` 只由 `success` / `fallback` 决定，`cancel` 不参与；
  * - 老数据只有 `trigger` 行时返回 0，**不能是 NaN**（否则界面显示 `NaN ms`）。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 
-const AI_HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/ai/ai-handlers.ts"),
-  "utf8",
-);
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
+
+const AI_HANDLERS = readHandlerSources("electron/handlers/ai/ai-handlers");
 const AI_DB = readFileSync(resolve(process.cwd(), "electron/ai/ai-db.ts"), "utf8");
 
 /**

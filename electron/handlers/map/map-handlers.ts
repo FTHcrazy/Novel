@@ -30,6 +30,7 @@ import {
   MAP_THUMB_MAX_BYTES,
   createMapDocId,
   isRevConflict,
+  isValidMapDocId,
   normalizeMapTitle,
   parseViewport,
   revisionsToDrop,
@@ -355,7 +356,14 @@ export function registerMapHandlers(): void {
   ipcMain.handle("map-doc-purge", (_event, payload: { id: string }) => {
     if (!ready()) return { ok: false };
     const id = payload?.id;
-    if (typeof id !== "string" || id.length === 0) return { ok: false };
+    // 【P0-S1 安全修复】id 会被拼进资源目录路径做 rmSync(recursive)，来自
+    // 渲染层 —— 这里双重设防：
+    // 1) 格式白名单：只接受主进程生成时定死的 `mp_<uuid>` 形态，`../` 穿越在
+    //    这里就被拦死（根防线，不依赖库里有没有这行）；
+    // 2) 存在性校验：库里（含回收站）确实有这个文档才允许动文件，凭空 id
+    //    不再触发任何目录删除。
+    if (!isValidMapDocId(id)) return { ok: false };
+    if (!docRow(id, true)) return { ok: false };
     mapTransaction(() => {
       mapRun("DELETE FROM map_revisions WHERE doc_id = ?", [id]);
       mapRun("DELETE FROM map_assets WHERE doc_id = ?", [id]);

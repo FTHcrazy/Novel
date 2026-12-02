@@ -8,9 +8,25 @@
  * 写回「先关库再问」却无人察觉。
  * 路径用 `process.cwd()` 拼 —— vitest 下 `import.meta.url` 不是 file: scheme。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 const read = (rel: string): string =>
   readFileSync(resolve(process.cwd(), rel), "utf8");
@@ -302,7 +318,7 @@ describe("未保存计数口径（守卫）", () => {
 // ─────────────────────────────────────────────────────────────
 
 const SERVICE = read(`${PACK_DIR}/services/pack-service.ts`);
-const HANDLERS = read("electron/handlers/novel/novel-pack-handlers.ts");
+const HANDLERS = readHandlerSources("electron/handlers/novel/novel-pack-handlers");
 // ⚠️ novel 域的表自 1.33.0 起全部住在 novel.db（electron/novel/novel-db.ts），
 // 宿主库（electron/core/db.ts）里没有 novel_* 的表 —— 断言要跟着搬家
 const DB = read("electron/novel/novel-db.ts");
@@ -438,7 +454,7 @@ describe("退出链路的时序（守卫）", () => {
   const MAIN = read("electron/main.ts");
   const GUARD = read("electron/core/window/close-guard.ts");
   const DB = read("electron/core/db.ts");
-  const PACK_HANDLERS = read("electron/handlers/novel/novel-pack-handlers.ts");
+  const PACK_HANDLERS = readHandlerSources("electron/handlers/novel/novel-pack-handlers");
 
   it("托盘「退出」不得提前置 isQuitting —— 置了 before-quit 的询问分支就被整体跳过", () => {
     const tray = MAIN.slice(MAIN.indexOf('label: "退出"'));
@@ -479,6 +495,6 @@ describe("退出链路的时序（守卫）", () => {
     expect(PACK_HANDLERS).toContain("if (!isNovelDbReady())");
     const save = PACK_HANDLERS.slice(PACK_HANDLERS.indexOf('"novel-pack-save"'));
     expect(save.slice(0, 600)).toContain("isNovelDbReady()");
-    expect(read("electron/handlers/novel/novel-handlers.ts")).toContain("if (!requireReady())");
+    expect(readHandlerSources("electron/handlers/novel/novel-handlers")).toContain("if (!requireReady())");
   });
 });

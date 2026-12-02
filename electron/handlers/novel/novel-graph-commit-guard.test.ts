@@ -11,9 +11,25 @@
  * ③ 建边用 `ON CONFLICT(id) DO NOTHING`，**绝不按四元组 DELETE**（会误删平行边）；
  * ④ 端点归属校验必须排在任何 INSERT 之前（novel_links 没有 work_id）。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 const HANDLER = readFileSync(
   resolve(process.cwd(), "electron/handlers/novel/novel-graph-handlers.ts"),
@@ -32,10 +48,7 @@ const PRELOAD = readFileSync(resolve(process.cwd(), "electron/preload.ts"), "utf
 const MAIN = readFileSync(resolve(process.cwd(), "electron/main.ts"), "utf8");
 /** 反向同步（S4）：广播实现下沉到 events 模块，加法在这里 */
 const EVENTS = readFileSync(resolve(process.cwd(), "electron/novel/novel-links-events.ts"), "utf8");
-const HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/novel/novel-handlers.ts"),
-  "utf8",
-);
+const HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers");
 
 describe("存储归属", () => {
   it("写通道只从 novel-db 取，不 import 宿主库的 db.ts", () => {

@@ -12,9 +12,25 @@
  * 为什么是源码断言：better-sqlite3 是 native 模块、按 Electron ABI 编译，vitest 的
  * node 进程加载不了它，真库跑不起来。所以主进程数据层只能「读源码逐条核对 + 纯函数边界」。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 const read = (relative: string): string =>
   readFileSync(resolve(process.cwd(), relative), "utf8");
@@ -292,7 +308,7 @@ describe("范围外写通道：已逐条核对，非只读漏洞（诚实标注�
   });
 
   it("seedTemplateBook（重置为模板书）是显式整库重置，不属引用只读范围", () => {
-    const seed = read("electron/handlers/novel/novel-handlers.ts");
+    const seed = readHandlerSources("electron/handlers/novel/novel-handlers");
     const idx = seed.indexOf("function seedTemplateBook");
     expect(idx).toBeGreaterThan(-1);
     const block = seed.slice(idx, seed.indexOf("function ", idx + 10));

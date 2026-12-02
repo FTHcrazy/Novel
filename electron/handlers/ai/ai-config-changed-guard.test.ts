@@ -11,14 +11,27 @@
  * 防回声手法（排除 sender），发送方就永远停在旧状态，正是本次要修的 bug。
  * 回声无害的依据：监听方只做「重读配置」（幂等，不写库、不改草稿）。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const AI_HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/ai/ai-handlers.ts"),
-  "utf8",
-);
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
+
+const AI_HANDLERS = readHandlerSources("electron/handlers/ai/ai-handlers");
 const HOOK = readFileSync(
   resolve(process.cwd(), "src/shared/ai/hooks/useAiAvailability.ts"),
   "utf8",

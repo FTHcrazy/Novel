@@ -6,22 +6,32 @@
  * 物理删除。better-sqlite3 的 native 按 Electron ABI 编译，vitest（node 进程）
  * 跑不了真实建库，所以与 `novel-db-split.test.ts` 同口径，把不变量钉在源码上。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-const OUTLINE_HANDLERS = readFileSync(
-  path.resolve(process.cwd(), "electron/handlers/novel/outline-handlers.ts"),
-  "utf8",
-);
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
+
+const OUTLINE_HANDLERS = readHandlerSources("electron/handlers/novel/outline-handlers");
 const SAFETY_HANDLERS = readFileSync(
   path.resolve(process.cwd(), "electron/handlers/novel/novel-safety-handlers.ts"),
   "utf8",
 );
-const NOVEL_HANDLERS = readFileSync(
-  path.resolve(process.cwd(), "electron/handlers/novel/novel-handlers.ts"),
-  "utf8",
-);
+const NOVEL_HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers");
 const NOVEL_DB = readFileSync(
   path.resolve(process.cwd(), "electron/novel/novel-db.ts"),
   "utf8",

@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   SNAPSHOT_CODEC_DEFLATE,
@@ -7,6 +6,22 @@ import {
   decodeSnapshotContent,
   encodeSnapshotContent,
 } from "./novel-snapshot-codec";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 /** 一段有代表性的中文正文（400 字以上才会进压缩分支） */
 const LONG = "他站在城墙上，看着远处的烽火一盏盏亮起来。".repeat(30);
@@ -60,10 +75,7 @@ describe("快照正文解码：老数据与异常形态", () => {
  * 漏解码会让抽屉里显示乱码正文、点恢复把乱码写进章节。所以在源码层钉死。
  */
 describe("快照编码：接入点守卫", () => {
-  const HANDLERS = readFileSync(
-    path.resolve(process.cwd(), "electron/handlers/novel/novel-handlers.ts"),
-    "utf8",
-  )
+  const HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers")
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/^\s*\/\/.*$/gm, "");
 

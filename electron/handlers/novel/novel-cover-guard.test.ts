@@ -1,6 +1,22 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 /**
  * 作品封面数据层的源码守卫（2.56.0）。
@@ -12,7 +28,7 @@ import { describe, expect, it } from "vitest";
 const read = (rel: string): string => readFileSync(resolve(process.cwd(), rel), "utf8");
 
 const DB = read("electron/novel/novel-db.ts");
-const HANDLERS = read("electron/handlers/novel/novel-handlers.ts");
+const HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers");
 const PRELOAD = read("electron/preload.ts");
 const TYPES = read("src/shared/types/electron.d.ts");
 

@@ -56,6 +56,20 @@ export function createMapDocId(uuid: string): string {
 }
 
 /**
+ * 合法地图文档 id（P0-S1 安全修复配套）。
+ *
+ * docId 会被拼进资源目录路径（`map-assets/{docId}/`）做 `rmSync(recursive)`。
+ * id 来自渲染层，若不做格式校验，`../../` 可以穿越出 map-assets 删除任意
+ * 目录。id 由主进程 `createMapDocId(randomUUID())` 生成，形态是钉死的
+ * `mp_<uuid>` —— 这里照着它做白名单，任何其它形态（含路径分隔符）一律拒绝。
+ */
+const MAP_DOC_ID_RE = /^mp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidMapDocId(id: unknown): id is string {
+  return typeof id === "string" && MAP_DOC_ID_RE.test(id);
+}
+
+/**
  * 乐观锁判据：调用方读到的版本与库里当前版本不一致 ⇒ 冲突。
  *
  * 【为什么要显式比较而不是直接写】自动保存是异步的，同一张图有可能被两条路径

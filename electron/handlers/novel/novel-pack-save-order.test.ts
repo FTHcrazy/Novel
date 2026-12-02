@@ -1,7 +1,22 @@
 /// <reference types="node" />
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 /**
  * 行囊「整文档保存」的**删除顺序**回归测试。
@@ -17,10 +32,7 @@ import { describe, expect, it } from "vitest";
  * 为什么用源码断言而不是真跑一遍 SQL：better-sqlite3 的 native 模块是按 Electron
  * ABI 编译的，vitest（node 进程）下根本加载不了，所以把「顺序」这条不变量钉在源码上。
  */
-const HANDLERS = readFileSync(
-  path.resolve(process.cwd(), "electron/handlers/novel/novel-pack-handlers.ts"),
-  "utf8",
-);
+const HANDLERS = readHandlerSources("electron/handlers/novel/novel-pack-handlers");
 
 /** 截取 `novel-pack-save` 的处理函数体（到下一个 ipcMain.handle 为止） */
 function saveBody(): string {

@@ -5,15 +5,27 @@
  * （node）下 `require` 直接抛，这里的三条约束碰不到真实库，只能用正则把
  * 「不该再出现的写法」钉死在源码上。同先例 `novel-pack-save-order.test.ts`。
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
+
 // ⚠️ vitest 下 `import.meta.url` 不是 `file:` scheme，必须用 cwd 拼绝对路径
-const HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/novel/novel-handlers.ts"),
-  "utf8",
-);
+const HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers");
 
 /** 截取某个 ipcMain.handle 通道的回调体（到下一个 `ipcMain.handle` 为止） */
 function channelBody(channel: string): string {

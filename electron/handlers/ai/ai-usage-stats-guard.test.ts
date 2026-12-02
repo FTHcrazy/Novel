@@ -14,14 +14,26 @@
  * 只能做源码断言：`ai-event-stats` 在注册函数里，跑起来要 better-sqlite3 的
  * native（vitest 下 require 即抛，见 MEMORY「守卫写法」）。
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const AI_HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/ai/ai-handlers.ts"),
-  "utf8",
-);
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
+
+const AI_HANDLERS = readHandlerSources("electron/handlers/ai/ai-handlers");
 
 /** 取出含 `AVG(duration_ms)` 的那一条 SQL 模板字符串（反引号内），不做全文匹配 */
 function avgDurationSql(): string {

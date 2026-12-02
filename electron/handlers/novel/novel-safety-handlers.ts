@@ -74,6 +74,16 @@ export const NOVEL_DATA_REPLACED_EVENT = "novel-data-replaced";
 
 const ZIP_FILTERS = [{ name: "小说数据备份包", extensions: ["zip"] }];
 
+/**
+ * 「选包」通道最近一次放行的备份包绝对路径（P0-S2 安全修复）。
+ *
+ * `novel-backup-restore` 的 filePath 来自渲染层。若不设来源约束，被注入的
+ * 渲染层可以把**文件系统上任意路径**的 zip 喂进来覆盖整库。这里与
+ * 「选包」通道对账：只有刚经主进程对话框选出的那一个包才允许回传恢复；
+ * 自动备份列表项另有目录前缀校验（见 restore handler 内的 fromAuto）。
+ */
+let lastPickedRestorePath: string | null = null;
+
 function pickWindow(event: IpcMainInvokeEvent): BrowserWindow | null {
   return BrowserWindow.fromWebContents(event.sender);
 }
@@ -324,6 +334,8 @@ export function registerNovelSafetyHandlers(): void {
     }
 
     const filePath = picked.filePaths[0];
+    // 记下「主进程亲手选出来的包」：恢复通道只认它（来源对账，见 restore handler）
+    lastPickedRestorePath = filePath;
     const zip = await JSZip.loadAsync(fs.readFileSync(filePath));
     const manifest = await readManifestFromZip(zip);
     // 清单合法但缺库文件 / 库文件不是 SQLite，都在这里提前拦掉，
@@ -345,6 +357,17 @@ export function registerNovelSafetyHandlers(): void {
 
     const abs = path.resolve(String(filePath ?? ""));
     if (!abs || !fs.existsSync(abs)) throw new Error("备份包已不存在，请重新选择");
+
+    // 【P0-S2 安全修复】filePath 来自渲染层，必须先对账来源再动库：
+    // ① 刚经「选包」对话框选出的那一个包（lastPickedRestorePath 精确匹配）；
+    // ② 自动备份目录内的 .zip（auto-list 回传的列表项，目录前缀 + 扩展名双校验）。
+    // 其余路径一律拒绝 —— 否则任意路径的 zip 都能触发整库覆盖。
+    const fromAuto =
+      abs.startsWith(getAutoBackupDir(email) + path.sep) &&
+      abs.toLowerCase().endsWith(".zip");
+    if (abs !== lastPickedRestorePath && !fromAuto) {
+      throw new Error("备份包路径无效：请从「选择备份文件」对话框或自动备份列表中选择");
+    }
 
     const zip = await JSZip.loadAsync(fs.readFileSync(abs));
     const manifest = await readManifestFromZip(zip);
@@ -387,6 +410,8 @@ export function registerNovelSafetyHandlers(): void {
     windowManager.broadcast(NOVEL_DATA_REPLACED_EVENT, {
       restoredAt: Date.now(),
     });
+    // 一次性对账：这个包已经恢复完了，不允许拿同一路径反复触发恢复
+    lastPickedRestorePath = null;
     return {
       ok: true as const,
       counts: manifest.counts,

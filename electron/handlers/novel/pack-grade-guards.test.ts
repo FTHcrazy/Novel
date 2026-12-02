@@ -6,19 +6,29 @@
  *
  * ⚠️ vitest 下 `import.meta.url` 不是 `file:` scheme，必须用 cwd 拼绝对路径。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
+
 const DB = readFileSync(resolve(process.cwd(), "electron/novel/novel-db.ts"), "utf8");
-const PACK_HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/novel/novel-pack-handlers.ts"),
-  "utf8",
-);
-const NOVEL_HANDLERS = readFileSync(
-  resolve(process.cwd(), "electron/handlers/novel/novel-handlers.ts"),
-  "utf8",
-);
+const PACK_HANDLERS = readHandlerSources("electron/handlers/novel/novel-pack-handlers");
+const NOVEL_HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers");
 
 /** 去掉注释再匹配：说明文字里会引用被检查的写法，不该算命中 */
 function stripComments(source: string): string {

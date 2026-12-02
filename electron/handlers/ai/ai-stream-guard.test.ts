@@ -12,18 +12,31 @@
  * 为什么用源码断言：protocol.handle + net.fetch 的流式桥接依赖 Electron 运行
  * 时，vitest（node 进程）下无法起真实流；把「不变量」钉在源码上最省。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 const STREAM_EP = readFileSync(
   path.resolve(process.cwd(), "electron/handlers/ai/ai-stream.ts"),
   "utf8",
 );
-const AI_HANDLERS = readFileSync(
-  path.resolve(process.cwd(), "electron/handlers/ai/ai-handlers.ts"),
-  "utf8",
-);
+const AI_HANDLERS = readHandlerSources("electron/handlers/ai/ai-handlers");
 const AI_CLIENT = readFileSync(
   path.resolve(process.cwd(), "src/shared/ai/ai-client.ts"),
   "utf8",

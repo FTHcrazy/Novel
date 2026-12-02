@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+
+/** P2-14 拆分配套：读取某个 handler 模块按域拆出的全部源文件（拼接文本，CRLF 归一） */
+function readHandlerSources(base: string): string {
+  const cut = Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\"));
+  const dir = base.slice(0, cut);
+  const prefix = base.slice(cut + 1);
+  const absDir = `${process.cwd()}/${dir}`;
+  return readdirSync(absDir)
+    .filter(
+      (name) =>
+        name.startsWith(prefix) && name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    )
+    .sort()
+    .map((name) => readFileSync(`${absDir}/${name}`, "utf8").replace(/\r\n/g, "\n"))
+    .join("\n");
+}
 
 /**
  * 主角名的「单一事实源」守卫。
@@ -24,7 +40,7 @@ const root = resolve(__dirname, "../../../..");
 const read = (relative: string): string =>
   readFileSync(resolve(root, relative), "utf8").replace(/\r\n/g, "\n");
 
-const HANDLERS = read("electron/handlers/novel/novel-pack-handlers.ts");
+const HANDLERS = readHandlerSources("electron/handlers/novel/novel-pack-handlers");
 const HOST = read("src/shared/components/CharacterPack/index.tsx");
 const PANEL = read("src/shared/components/CharacterPack/hooks/usePackPanel.ts");
 const PRELOAD = read("electron/preload.ts");
