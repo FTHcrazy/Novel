@@ -36,6 +36,14 @@ export interface SearchState {
   setKeyword: (keyword: string) => void;
   setScope: (scope: SearchScope) => void;
   clear: () => void;
+  /**
+   * 作废缓存并**立刻**重跑一次检索（不等 300ms 防抖）。
+   *
+   * 只给「正文被批量改写」这类场景用（全书替换 / 改名同步）：关键词没变，但
+   * 缓存结果里的处数与片段已经过期，而 `searchedFor` 会让 scheduleSearch 直接
+   * 走缓存 —— 不主动作废的话列表永远停在替换前的样子。
+   */
+  rerun: () => void;
 }
 
 /** 真实的检索实现（searchBook），由 SearchPanel 注册，避免 store 反向依赖页面 */
@@ -74,6 +82,7 @@ function scheduleSearch(
       | ((state: SearchState) => Partial<SearchState>),
   ) => void,
   get: () => SearchState,
+  delay: number = DEBOUNCE_MS,
 ): void {
   cancelPending();
 
@@ -118,7 +127,7 @@ function scheduleSearch(
           : [trimmed, ...state.recent].slice(0, RECENT_LIMIT),
       }));
     });
-  }, DEBOUNCE_MS);
+  }, delay);
 }
 
 export const useSearchStore = create<SearchState>()((set, get) => ({
@@ -142,5 +151,11 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
     cancelPending();
     searchedFor = "";
     set({ keyword: "", hits: [], loading: false });
+  },
+
+  rerun: () => {
+    // 缓存键就是关键词本身：清掉它，scheduleSearch 才会真的再走一次 runner
+    searchedFor = "";
+    scheduleSearch(set, get, 0);
   },
 }));

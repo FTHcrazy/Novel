@@ -1,9 +1,12 @@
 /**
  * 右侧栏样式（v9 原型 .panel / .p-title / .p-meta / .sec-h / .row / .sum-card 同源还原）
  *
- * 行一律用原生 button（设计稿就是 <button class="row">）：antd Button 会塞一层
- * 内层 span 并自带 padding/min-width，行内头像与右对齐数字都会漂。
+ * 行由 antd `Button` 承载（窗口内禁止自绘原生 <button>，§6.1.2）：外观全部写成
+ * 组件级 CSS 变量 + 清零点 mixin，不写 :hover / :disabled 属性规则 —— antd 的
+ * 状态规则是 (0,4,0) 级，自写规则压不过它们。
  */
+@use "../../../../../../shared/styles/widget" as widget;
+
 .ol-panel {
   width: 320px;
   flex: 0 0 auto;
@@ -141,40 +144,48 @@
   }
 }
 
-/* 虚线链接按钮（设计稿 .link-btn）：包区域 / 添加 / 新建 */
-.ol-link-btn {
+/* 虚线链接按钮（设计稿 .link-btn）：包区域 / 添加 / 新建。
+   由 antd `Button` 承载：外观只走组件级变量，虚线靠 --ant-line-type（§6.1.2） */
+.ol-link-btn.ant-btn {
+  @include widget.ant-button-reset;
+  --ant-control-height: 26px;
+  --ant-button-padding-inline: 8px;
+  --ant-button-content-font-size: 12px;
+  --ant-button-icon-gap: 4px;
+  --ant-border-radius: 7px;
+  --ant-line-width: 1px;
+  --ant-line-type: dashed;
+  --ant-button-default-bg: transparent;
+  --ant-button-default-color: var(--app-text-secondary);
+  --ant-button-default-border-color: var(--app-border-strong);
+  --ant-button-default-hover-bg: var(--app-primary-weak);
+  --ant-button-default-hover-color: var(--app-primary);
+  --ant-button-default-hover-border-color: var(--app-primary);
+  --ant-button-default-active-bg: var(--app-primary-weak);
+  --ant-button-default-active-color: var(--app-primary);
+  --ant-button-default-active-border-color: var(--app-primary);
+  --ant-button-default-shadow: none;
+
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 7px;
-  border: 1px dashed var(--app-border-strong);
-  background: transparent;
-  font-size: 12px;
-  color: var(--app-text-secondary);
-  cursor: pointer;
   flex: 0 0 auto;
-  transition:
-    border-color var(--app-t-fast) var(--app-ease-standard),
-    color var(--app-t-fast) var(--app-ease-standard),
-    background var(--app-t-fast) var(--app-ease-standard);
-
-  &:hover {
-    border-color: var(--app-primary);
-    color: var(--app-primary);
-    background: var(--app-primary-weak);
-  }
 
   &.is-zone {
     margin-bottom: 10px;
   }
 
+  /* 已进入「包区」待完成态：实线 + 主色实底，一眼看出还在等第二次点击 */
   &.is-arm {
-    border-style: solid;
-    border-color: var(--app-primary);
-    color: var(--app-primary-strong);
-    background: var(--app-primary-weak);
+    --ant-line-type: solid;
+    --ant-button-default-bg: var(--app-primary-weak);
+    --ant-button-default-color: var(--app-primary-strong);
+    --ant-button-default-border-color: var(--app-primary);
+    --ant-button-default-hover-bg: var(--app-primary-weak);
+    --ant-button-default-hover-color: var(--app-primary-strong);
+    --ant-button-default-hover-border-color: var(--app-primary);
+    --ant-button-default-active-bg: var(--app-primary-weak);
+    --ant-button-default-active-color: var(--app-primary-strong);
+    --ant-button-default-active-border-color: var(--app-primary);
     font-weight: 600;
   }
 }
@@ -269,7 +280,10 @@
   flex: none;
 }
 
-/* ── 行（.row） ── */
+/* ── 行（.row） ──
+   外壳承载 hover 底 / 选中底，行内是**并列的真按钮**：整行跳转由 `.ol-row__main`
+   承载，行尾「移除出场」是它的兄弟节点。理由见 AGENTS §6.1.2 第 4 条 ——
+   `<button>` 里不许再嵌 `<button>`，浏览器会拆坏 DOM 且 React 不报错。 */
 .ol-rowlist {
   display: flex;
   flex-direction: column;
@@ -279,34 +293,51 @@
 .ol-row {
   display: flex;
   align-items: center;
-  gap: 8px;
   height: 32px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
   width: 100%;
-  font-size: 13px;
-  color: var(--app-text-secondary);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background var(--app-t-fast) var(--app-ease-standard),
-    color var(--app-t-fast) var(--app-ease-standard);
+  border-radius: 7px;
+  transition: background var(--app-t-fast) var(--app-ease-standard);
 
   &:hover {
     background: var(--app-surface-hover);
-    color: var(--app-text);
   }
 
   &.is-sel {
     background: var(--app-primary-weak);
-    color: var(--app-primary-strong);
-    font-weight: 600;
   }
 
   &.is-unused {
     opacity: 0.72;
+  }
+
+  &__main.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-button-padding-inline: 8px;
+    --ant-button-content-font-size: 13px;
+    --ant-button-font-weight: inherit;
+    --ant-border-radius: 7px;
+    --ant-button-default-bg: transparent;
+    --ant-button-default-hover-bg: transparent;
+    --ant-button-default-active-bg: transparent;
+    --ant-button-default-color: var(--app-text-secondary);
+    --ant-button-default-hover-color: var(--app-text);
+    --ant-button-default-active-color: var(--app-text);
+    --ant-button-default-shadow: none;
+
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 100%;
+    text-align: left;
+  }
+
+  &.is-sel &__main.ant-btn {
+    --ant-button-default-color: var(--app-primary-strong);
+    --ant-button-default-hover-color: var(--app-primary-strong);
+    --ant-button-default-active-color: var(--app-primary-strong);
+    font-weight: 600;
   }
 
   &__t {
@@ -339,25 +370,28 @@
   }
 
   /* 移除出场：hover 才浮出（与卡片 chip 的 ✕ 同一语义），行高不变 */
-  &__rm {
+  &__rm.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-button-padding-inline: 0;
+    --ant-button-content-font-size: 12px;
+    --ant-button-default-bg: transparent;
+    --ant-button-default-hover-bg: var(--app-error-weak);
+    --ant-button-default-active-bg: var(--app-error-weak);
+    --ant-button-default-color: var(--app-text-muted);
+    --ant-button-default-hover-color: var(--app-error);
+    --ant-button-default-active-color: var(--app-error);
+    --ant-button-default-shadow: none;
+
     flex: 0 0 auto;
     display: none;
-    place-items: center;
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
+    margin-right: 6px;
     border-radius: 50%;
-    font-size: 11px;
-    color: var(--app-text-muted);
-    cursor: pointer;
-
-    &:hover {
-      background: var(--app-error-weak);
-      color: var(--app-error);
-    }
   }
 
-  &:hover &__rm {
-    display: grid;
+  &:hover &__rm.ant-btn {
+    display: inline-flex;
   }
 
   &:hover &__go {
@@ -395,26 +429,37 @@
   gap: 8px;
 }
 
-.ol-danger-btn {
+/* 危险动作（删除事件）：透明底 + 错误色文字，hover 才浮出浅红底 */
+.ol-danger-btn.ant-btn {
+  @include widget.ant-button-reset;
+  --ant-control-height: 30px;
+  --ant-button-content-font-size: 13px;
+  --ant-button-icon-gap: 6px;
+  --ant-border-radius: 8px;
+  --ant-line-width: 1px;
+  --ant-button-default-bg: transparent;
+  --ant-button-default-color: var(--app-error);
+  --ant-button-default-border-color: transparent;
+  --ant-button-default-hover-bg: var(--app-error-weak);
+  --ant-button-default-hover-color: var(--app-error);
+  --ant-button-default-hover-border-color: color-mix(
+    in srgb,
+    var(--app-error) 32%,
+    transparent
+  );
+  --ant-button-default-active-bg: var(--app-error-weak);
+  --ant-button-default-active-color: var(--app-error);
+  --ant-button-default-active-border-color: color-mix(
+    in srgb,
+    var(--app-error) 32%,
+    transparent
+  );
+  --ant-button-default-shadow: none;
+
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 30px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  font-size: 13px;
-  color: var(--app-error);
-  cursor: pointer;
-  transition:
-    background var(--app-t-fast) var(--app-ease-standard),
-    border-color var(--app-t-fast) var(--app-ease-standard);
-
-  &:hover {
-    background: var(--app-error-weak);
-    border-color: color-mix(in srgb, var(--app-error) 32%, transparent);
-  }
+  width: 100%;
 }
 
 /* ── 新建实体行 ── */
@@ -431,21 +476,22 @@
 
 /* ── 角色汇总卡（.sum-card） ── */
 /* 返回全部实体：设计稿里从列表进详情后总得有回头路，做成一条极轻的链接 */
-.ol-back {
+.ol-back.ant-btn {
+  @include widget.ant-button-reset;
+  --ant-button-padding-inline: 0;
+  --ant-button-content-font-size: 12px;
+  --ant-button-icon-gap: 4px;
+  --ant-button-default-bg: transparent;
+  --ant-button-default-hover-bg: transparent;
+  --ant-button-default-active-bg: transparent;
+  --ant-button-default-color: var(--app-text-muted);
+  --ant-button-default-hover-color: var(--app-text);
+  --ant-button-default-active-color: var(--app-text);
+  --ant-button-default-shadow: none;
+
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   margin-bottom: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-size: 12px;
-  color: var(--app-text-muted);
-  cursor: pointer;
-
-  &:hover {
-    color: var(--app-text);
-  }
 }
 
 .ol-sumcard {

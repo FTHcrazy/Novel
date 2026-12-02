@@ -75,14 +75,71 @@ function relFromRoot(file: string): string {
 }
 
 const files = ROOTS.flatMap((root) => walk(root));
-const tsxFiles = files.filter((file) => file.endsWith(".tsx"));
+/**
+ * 只扫源码，不扫测试：`.test.tsx` 里出现的原生控件是**测试夹具**
+ * （如给组件塞几个假按钮当插槽内容），不是窗口 UI，纳入只会逼着测试写
+ * 一堆假 Button。
+ */
+const isTestFile = (file: string): boolean => /\.test\.tsx?$/.test(file);
+const tsxFiles = files.filter((file) => file.endsWith(".tsx") && !isTestFile(file));
 const scssFiles = files.filter((file) => file.endsWith(".scss"));
 
 const compiledCss = scssFiles
   .map((file) => sass.compile(file, { style: "expanded" }).css)
   .join("\n");
 
-const NATIVE_CONTROL = /<(button|input|textarea|select)(?=[\s/>])/;
+const NATIVE_CONTROL = /<(button|input|textarea|select)(?=[\s/>])/g;
+
+/**
+ * 扫出源码里**所有**原生表单控件开标签，返回标签名与行号。
+ *
+ * ⚠️ 不要退回「逐行 regex」：JSX 的开标签常写成
+ * ```tsx
+ * <button
+ *   type="button"
+ * ```
+ * 此时行尾就是 `<button` 本身，`/<button(?=[\s/>])/` 因为**行尾没有下一个字符**
+ * 而匹配失败 —— 守卫会对整批多行写法的原生按钮视而不见（1.3.0 就因此漏报了
+ * 7 处 OutlinePanel 按钮）。整源扫描 + `\s` 含换行才看得见它们。 
+ */
+function scanNativeControls(
+  source: string,
+): Array<{ tag: string; line: number; index: number }> {
+  const out: Array<{ tag: string; line: number; index: number }> = [];
+  NATIVE_CONTROL.lastIndex = 0;
+  let match: RegExpExecArray | null = NATIVE_CONTROL.exec(source);
+  while (match) {
+    out.push({
+      tag: match[1],
+      line: source.slice(0, match.index).split("\n").length,
+      index: match.index,
+    });
+    match = NATIVE_CONTROL.exec(source);
+  }
+  return out;
+}
+
+/**
+ * 从开标签起点花括号配平地找到真开标签的 `>`，把整段属性取出来。
+ * 可访问名与控件之间隔着几行属性是写法差异，不是可访问性差异。
+ */
+function openTagAt(source: string, start: number): string {
+  let j = start;
+  let brace = 0;
+  let quote: string | null = null;
+  while (j < source.length) {
+    const ch = source[j];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    } else if (ch === "{") brace++;
+    else if (ch === "}") brace--;
+    else if (ch === ">" && brace === 0) break;
+    j++;
+  }
+  return source.slice(start, j + 1);
+}
 
 /** 可访问名签名：任一 `aria-*` 或 `title=`（例外组件的原生控件必须自带） */
 const A11Y = /aria-[a-z]+=|title=/;
@@ -271,15 +328,27 @@ describe("Novel 窗口：原生表单控件清零", () => {
     for (const file of tsxFiles) {
       // 白名单组件豁免「必须用组件库组件」，但下面的可访问性断言仍会检查它们
       if (isExemptFromComponentLibrary(file)) continue;
-      stripComments(readFileSync(file, "utf8"))
-        .split("\n")
-        .forEach((line, index) => {
-          if (NATIVE_CONTROL.test(line)) {
-            offenders.push(`${relFromRoot(file)}:${index + 1}`);
-          }
-        });
+      for (const hit of scanNativeControls(stripComments(readFileSync(file, "utf8")))) {
+        offenders.push(`${relFromRoot(file)}:${hit.line} <${hit.tag}>`);
+      }
     }
     expect(offenders).toEqual([]);
+  });
+
+  /**
+   * 扫描器自身的守卫：多行开标签必须看得见。
+   *
+   * 上一版按行匹配 `<button(?=[\s/>])`，行尾的 `<button` 后面没有字符，整批
+   * 「标签名单独一行」的写法全部漏报（真实漏了 7 处）。这里正面钉住，
+   * 免得下次「优化」成正则单行扫描又把覆盖面丢掉。
+   */
+  it("扫描器能看见跨行写法的开标签（不漏报）", () => {
+    const source = ['<div>', '  <button', '    type="button"', '  >', '</button>', "</div>"].join(
+      "\n",
+    );
+    const hits = scanNativeControls(source);
+    expect(hits.map((hit) => hit.tag)).toEqual(["button"]);
+    expect(hits[0]?.line).toBe(2);
   });
 
   /**
@@ -287,41 +356,17 @@ describe("Novel 窗口：原生表单控件清零", () => {
    * 每个原生控件都必须自带可访问名（aria-label / aria-selected / title /
    * aria-current / aria-expanded / aria-pressed 之一），否则它就是
    * 「看不见的按钮」—— 键盘用户与屏幕阅读器完全无法理解。
-   *
-   * 只看开标签本身（到该标签的 `>` 为止），不设置行窗口：
-   * 可访问名与控件之间隔着几行属性是**写法差异**，不是可访问性差异，
-   * 用「向下看 N 行」当判据既会漏（属性写远了）也会误放行（下一行的邻居
-   * 控件带了 aria-label）。取真开标签才是这条断言的语义。
    */
   it("例外组件里的原生控件仍带可访问名（aria-* / title）", () => {
     const offenders: string[] = [];
     for (const file of tsxFiles) {
       if (!isExemptFromComponentLibrary(file)) continue;
-      const lines = stripComments(readFileSync(file, "utf8")).split("\n");
-      lines.forEach((line, index) => {
-        const start = NATIVE_CONTROL.exec(line);
-        if (!start) return;
-        // 从 `<` 起花括号配平地找到真开标签的 `>`，把整段属性当作可访问名的搜索域
-        const source = lines.slice(index).join("\n");
-        let j = start.index;
-        let brace = 0;
-        let quote: string | null = null;
-        while (j < source.length) {
-          const ch = source[j];
-          if (quote) {
-            if (ch === quote) quote = null;
-          } else if (ch === '"' || ch === "'" || ch === "`") {
-            quote = ch;
-          } else if (ch === "{") brace++;
-          else if (ch === "}") brace--;
-          else if (ch === ">" && brace === 0) break;
-          j++;
+      const source = stripComments(readFileSync(file, "utf8"));
+      for (const hit of scanNativeControls(source)) {
+        if (!A11Y.test(openTagAt(source, hit.index))) {
+          offenders.push(`${relFromRoot(file)}:${hit.line}`);
         }
-        const openTag = source.slice(start.index, j + 1);
-        if (!A11Y.test(openTag)) {
-          offenders.push(`${relFromRoot(file)}:${index + 1}`);
-        }
-      });
+      }
     }
     expect(offenders).toEqual([]);
   });

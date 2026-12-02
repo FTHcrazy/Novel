@@ -90,10 +90,19 @@ describe("换章滚动复位", () => {
   });
 
   it("onOpenAnchorApplied 必须是稳定引用 —— 选中文字不得触发滚动复位", () => {
+    // P2-11 第三刀后 stable-ref 的产地在 useNovelPageShell（页面壳逻辑域），
+    // 传值仍在 NovelPage.tsx —— 两个文件都要查。
     const page = readFileSync(
       resolve(
         root,
         "src/windows/NovelWindow/pages/NovelPage/NovelPage.tsx",
+      ),
+      "utf8",
+    ).replace(/\r\n/g, "\n");
+    const shell = readFileSync(
+      resolve(
+        root,
+        "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPageShell.ts",
       ),
       "utf8",
     ).replace(/\r\n/g, "\n");
@@ -106,6 +115,6 @@ describe("换章滚动复位", () => {
     expect(page).not.toMatch(/onOpenAnchorApplied=\{\(\) => setOpenAnchor\("top"\)\}/);
     // 正面：必须经 useCallback 包成稳定引用再传
     expect(page).toMatch(/onOpenAnchorApplied=\{handleOpenAnchorApplied\}/);
-    expect(page).toMatch(/const handleOpenAnchorApplied = useCallback/);
+    expect(shell).toMatch(/const handleOpenAnchorApplied = useCallback/);
   });
 });

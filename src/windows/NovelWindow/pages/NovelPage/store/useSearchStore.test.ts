@@ -139,4 +139,41 @@ describe("useSearchStore（全书检索状态）", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(state().hits.map((h) => h.id)).toEqual(["再来"]);
   });
+
+  it("替换过正文后 rerun 立刻重查，不吃缓存也不等防抖", async () => {
+    let calls = 0;
+    registerSearchRunner(async () => {
+      calls += 1;
+      // 第一次有命中，替换之后正文里已经没了
+      return calls === 1 ? [hit("a")] : [];
+    });
+
+    state().setKeyword("灵潮");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(state().hits.map((h) => h.id)).toEqual(["a"]);
+    expect(calls).toBe(1);
+
+    // 关键词没变：不 rerun 的话这里会走缓存，永远停在旧结果
+    state().rerun();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(calls).toBe(2);
+    expect(state().hits).toHaveLength(0);
+    expect(state().loading).toBe(false);
+  });
+
+  it("rerun 在关键词为空时只是清空结果，不惊动检索实现", async () => {
+    let calls = 0;
+    registerSearchRunner(async () => {
+      calls += 1;
+      return [hit("a")];
+    });
+
+    state().rerun();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(calls).toBe(0);
+    expect(state().hits).toHaveLength(0);
+    expect(state().loading).toBe(false);
+  });
 });

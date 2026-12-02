@@ -124,6 +124,8 @@ function initializeNovelDb(database: Database.Database): void {
          'manual' = 作者主动「存为版本」，带备注且**不参与**自动快照的回收 */
       kind TEXT NOT NULL DEFAULT 'auto',
       label TEXT NOT NULL DEFAULT '',
+      /* 4.0.0 起：正文按 codec 编码落盘（plain = 原样 TEXT，deflate = BLOB 压缩） */
+      codec TEXT NOT NULL DEFAULT 'plain',
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_novel_snapshots_chapter
@@ -805,6 +807,13 @@ function initializeNovelDb(database: Database.Database): void {
     if (!snapshotColumns.some((column) => column.name === "label")) {
       database.exec(
         "ALTER TABLE novel_snapshots ADD COLUMN label TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    // 4.0.0 快照正文压缩（P2-13）：老库的行全部是明文，默认值必须给 'plain' ——
+    // 给成 'deflate' 会把历史快照当压缩数据去解压，整条快照链直接读崩。
+    if (!snapshotColumns.some((column) => column.name === "codec")) {
+      database.exec(
+        "ALTER TABLE novel_snapshots ADD COLUMN codec TEXT NOT NULL DEFAULT 'plain'",
       );
     }
   }

@@ -12,25 +12,18 @@
  * 为什么用源码断言：两条链路都依赖 CodeMirror 编辑器实例与主进程 AI 通道，
  * 纯单元测成本远高于收益（与 `useNovelPage-availability-guard` 同一取舍）。
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource, sliceHookBody } from "./novel-page-source";
 
-const HOOK = readFileSync(
-  path.resolve(
-    process.cwd(),
-    "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts",
-  ),
-  "utf8",
-);
+/**
+ * 读的是「useNovelPage 源码视图」：AI 五域已拆成独立 hook（P2-11 第二刀），
+ * 拼装视图里函数体仍然连续，断言不必知道某个函数现在住在哪个文件。
+ */
+const HOOK = readNovelPageSource();
 
 /** 截取一个 `const xxx = useCallback(` 到 `endMarker` 之间的函数体 */
-const bodyOf = (name: string, endMarker: string): string => {
-  const start = HOOK.indexOf(`const ${name} = useCallback(`);
-  expect(start, `找不到 ${name}`).toBeGreaterThan(-1);
-  const end = HOOK.indexOf(endMarker, start);
-  return HOOK.slice(start, end > start ? end : start + 4000);
-};
+const bodyOf = (name: string, endMarker: string): string =>
+  sliceHookBody(HOOK, name, endMarker);
 
 describe("续写 / 摘要的二次确认（REQ-060）", () => {
   const requestContinuation = bodyOf(

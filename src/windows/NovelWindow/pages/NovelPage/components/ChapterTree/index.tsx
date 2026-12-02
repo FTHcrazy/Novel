@@ -19,10 +19,13 @@ import ChapterTreeItem from "../ChapterTreeItem";
 import type { ChapterGroup } from "../../novel-utils";
 import { volumeDisplayName } from "../../novel-utils";
 import type { LabelNumberStyle, NovelChapter, NovelVolume } from "../../types";
+import {
+  selectEffectiveLeftOpen,
+  useNovelViewStore,
+} from "../../store/useNovelViewStore";
 import "./index.scss";
 
 interface ChapterTreeProps {
-  collapsed: boolean;
   groups: ChapterGroup[];
   /** 全书章节序号（拖拽重排后自动跟随的派生属性） */
   chapterNumbers: Map<string, number>;
@@ -102,7 +105,6 @@ const BATCH_ANCHOR_STYLE = {
  * 逐个埋滚动调用必然漏；盯住状态才是收口。
  */
 export default function ChapterTree({
-  collapsed,
   groups,
   chapterNumbers,
   numberStyle,
@@ -127,6 +129,14 @@ export default function ChapterTree({
   showSummary = true,
   aiNeedsConsent = false,
 }: ChapterTreeProps) {
+  /**
+   * 左栏是否收起：直接订阅视图 store（P2-11 第三刀）。
+   *
+   * 原来由 `NovelPage.tsx` 传 `collapsed={!view.leftOpen}` —— 页面根为了一个
+   * class 名持有并透传整条链路。收起与否只有这里用（决定 `nv-tree--collapsed`），
+   * 谁用谁订阅。读派生值（专注模式下同样算收起），与侧栏实际是否可见同源。
+   */
+  const collapsed = !useNovelViewStore(selectEffectiveLeftOpen);
   const [keyword, setKeyword] = useState("");
   /** 折叠的卷 id 集合（默认全部展开） */
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());

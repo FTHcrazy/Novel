@@ -11,22 +11,37 @@
  * mousedown 先把抽屉关掉、同一次 click 又 toggle 回来，表现为点了没反应。
  */
 import path from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as sass from "sass";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SnapshotDrawer from "./index";
+import { useNovelViewStore } from "../../store/useNovelViewStore";
 
+/**
+ * 抽屉开合已改由视图 store 持有（P2-11 第三刀）：原来 `open` / `onClose`
+ * 由页面根透传，现在组件直接订阅。断言方式随之从「spy 回调」改成「读 store」——
+ * 后者才能证明状态真的变了，而不只是「有人接了」。
+ */
 const buildProps = (
   over: Partial<Parameters<typeof SnapshotDrawer>[0]> = {},
 ) => ({
-  open: true,
   snapshots: [],
   activeChapterId: "c1",
   currentContent: "",
-  onClose: vi.fn(),
   onRollback: vi.fn(),
   onSaveVersion: vi.fn(),
   ...over,
+});
+
+/** 收起态判据：两个右侧抽屉都没有开着 */
+const isClosed = () => {
+  const state = useNovelViewStore.getState();
+  return !state.snapshotOpen && !state.settingsOpen;
+};
+
+beforeEach(() => {
+  useNovelViewStore.getState().reset();
+  useNovelViewStore.setState({ snapshotOpen: true });
 });
 
 afterEach(() => {
@@ -35,9 +50,8 @@ afterEach(() => {
 });
 
 describe("SnapshotDrawer：关闭路径", () => {
-  it("落点在抽屉外部 → onClose，且不拦截这次点击", () => {
-    const onClose = vi.fn();
-    render(<SnapshotDrawer {...buildProps({ onClose })} />);
+  it("落点在抽屉外部 → 关闭，且不拦截这次点击", () => {
+    render(<SnapshotDrawer {...buildProps()} />);
 
     const outside = document.createElement("button");
     document.body.appendChild(outside);
@@ -48,7 +62,7 @@ describe("SnapshotDrawer：关闭路径", () => {
     const preventSpy = vi.spyOn(down, "preventDefault");
     outside.dispatchEvent(down);
 
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(isClosed()).toBe(true);
     // 关键：绝不拦截 —— 否则被点元素收不到这次点击（第一击被吞）
     expect(preventSpy).not.toHaveBeenCalled();
 
@@ -57,18 +71,16 @@ describe("SnapshotDrawer：关闭路径", () => {
   });
 
   it("落点在抽屉内 → 不关闭", () => {
-    const onClose = vi.fn();
-    const { container } = render(<SnapshotDrawer {...buildProps({ onClose })} />);
+    const { container } = render(<SnapshotDrawer {...buildProps()} />);
 
     const drawer = container.querySelector(".nv-snap");
     expect(drawer).not.toBeNull();
     fireEvent.mouseDown(drawer!);
-    expect(onClose).not.toHaveBeenCalled();
+    expect(isClosed()).toBe(false);
   });
 
   it("落在触发入口上（data-drawer-keep-open=snapshot） → 不关闭", () => {
-    const onClose = vi.fn();
-    render(<SnapshotDrawer {...buildProps({ onClose })} />);
+    render(<SnapshotDrawer {...buildProps()} />);
 
     // 顶栏「⋯」与菜单项都带这个标记：它们自带 toggle 语义，不算「外部」
     const trigger = document.createElement("button");
@@ -76,28 +88,30 @@ describe("SnapshotDrawer：关闭路径", () => {
     document.body.appendChild(trigger);
 
     fireEvent.mouseDown(trigger);
-    expect(onClose).not.toHaveBeenCalled();
+    expect(isClosed()).toBe(false);
   });
 
   it("✕ 与 Esc 两条老出口仍通", () => {
-    const onClose = vi.fn();
-    render(<SnapshotDrawer {...buildProps({ onClose })} />);
+    render(<SnapshotDrawer {...buildProps()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(isClosed()).toBe(true);
 
+    // Esc 是第二条路径：重新打开再按一次。setState 必须包 act ——
+    // 让订阅触发的重渲染先 flush，Esc 监听的 effect 才挂得上
+    act(() => useNovelViewStore.setState({ snapshotOpen: true }));
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(isClosed()).toBe(true);
   });
 
-  it("收起态（open=false）不挂外部监听：点正文不会误调 onClose", () => {
-    const onClose = vi.fn();
-    render(<SnapshotDrawer {...buildProps({ open: false, onClose })} />);
+  it("收起态不挂外部监听：点正文不会误关任何东西", () => {
+    useNovelViewStore.setState({ snapshotOpen: false });
+    render(<SnapshotDrawer {...buildProps()} />);
 
     const outside = document.createElement("button");
     document.body.appendChild(outside);
     fireEvent.mouseDown(outside);
-    expect(onClose).not.toHaveBeenCalled();
+    expect(isClosed()).toBe(true);
   });
 });
 

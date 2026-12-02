@@ -8,17 +8,14 @@
  * 为什么用源码断言：useNovelPage 依赖编辑器实例（CodeMirror），纯单元测
  * 代价高，把「存在 adopt/cancel 上报调用点」这条不变量钉在源码上最省。
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource } from "./novel-page-source";
 
-const SRC = readFileSync(
-  path.resolve(
-    process.cwd(),
-    "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts",
-  ),
-  "utf8",
-);
+/**
+ * 读的是「useNovelPage 源码视图」而不是单个文件：
+ * AI 五域已拆成独立 hook（P2-11 第二刀），拼装后对断言而言仍是同一份源码。
+ */
+const SRC = readNovelPageSource();
 
 describe("AI 采纳/放弃事件上报（G1 守卫）", () => {
   it("引入了 logAiEvent 上报入口", () => {

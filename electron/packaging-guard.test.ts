@@ -8,7 +8,7 @@
  * 这类错误没有任何运行期症状 —— 开发时一切正常、打包后一切正常，只有安装包悄悄
  * 胖了 5 倍，人工 review package.json 又极容易漏。所以把四条不变量钉成守卫：
  *
- * 1. production `dependencies` 只能是被主进程 `require` 的 4 个包；
+ * 1. production `dependencies` 只能是被主进程 `require` 的 3 个包；
  * 2. `vite.config.ts` 里 external 掉的包必须都在 `dependencies` 里
  *    （否则打包后运行期 `Cannot find module`）；
  * 3. `build.files` 必须带 node_modules 冗余排除（@types / 编译期 C 源码等）；
@@ -169,7 +169,7 @@ describe("打包守卫：build.files 冗余排除", () => {
     }
   });
 
-  it("排除嵌套 @types（docx 自带一份 @types/node，顶层规则匹配不到）", () => {
+  it("排除嵌套 @types（子依赖会带自己的 @types/node，顶层规则匹配不到）", () => {
     expect(FILE_STRINGS).toContain("!**/node_modules/@types/**");
   });
 
@@ -186,10 +186,6 @@ describe("打包守卫：build.files 冗余排除", () => {
    */
   it("排除运行期依赖的重复构建产物（浏览器版 / ESM / IIFE / 包内 dist 副本）", () => {
     for (const pattern of [
-      "!node_modules/docx/dist/index.iife.js",
-      "!node_modules/docx/dist/index.mjs",
-      "!node_modules/docx/dist/index.umd.cjs",
-      "!node_modules/docx/node_modules/**",
       "!node_modules/mammoth/mammoth.browser.js",
       "!node_modules/mammoth/mammoth.browser.min.js",
       "!node_modules/jszip/dist/**",
@@ -208,8 +204,9 @@ describe("打包守卫：build.files 冗余排除", () => {
   });
 
   it("上一条的排除不得命中 require 真正落地的入口", () => {
-    // docx：Node 走 exports["."].require.default → dist/index.cjs
-    expect(FILE_STRINGS.some((pattern) => pattern.includes("docx/dist/index.cjs"))).toBe(false);
+    // 2.3.0 起 docx 已从依赖里下线（导 Word 改手写最小 OOXML + jszip）：
+    // 若有人又把它加回 dependencies，会同时打穿上一条的名称清单，这里额外拦一道。
+    expect(Object.keys(PACKAGE_JSON.dependencies ?? {})).not.toContain("docx");
     // underscore：exports["."].require.node → underscore-node.cjs → underscore-node-f.cjs
     expect(FILE_STRINGS.some((pattern) => pattern.includes("underscore-node"))).toBe(false);
     // 任何运行期依赖都不得被整包排除

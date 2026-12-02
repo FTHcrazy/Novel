@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Modal } from "antd";
 import ChapterJumpPalette from "./components/ChapterJumpPalette";
 import ChapterTree from "./components/ChapterTree";
@@ -22,7 +22,6 @@ import AiFabGroup from "./components/AiFabGroup";
 import { AI_ENTRY_CONSENT_HINT } from "@/shared/ai/ai-entry-state";
 import NovelToast from "./components/NovelToast";
 import NovelTopBar from "./components/NovelTopBar";
-import type { WorkManageMenuHandle } from "./components/WorkManageMenu";
 import ReorderConfirmModal from "./components/ReorderConfirmModal";
 import RestoreBanner from "./components/RestoreBanner";
 import SettingsDrawer from "./components/SettingsDrawer";
@@ -32,34 +31,19 @@ import StatusBar from "./components/StatusBar";
 import SupportPanel from "./components/SupportPanel";
 import { EntityTypesProvider } from "./hooks/useEntityTypes";
 import { useNovelPage } from "./hooks/useNovelPage";
+// 设定中心联动（模板 / 全局库）从本文件拆出（P2-11）
+import { useNovelSettingCenter } from "./hooks/useNovelSettingCenter";
 import { usePaperFonts } from "./hooks/usePaperFonts";
 import { useSensitiveDetection } from "./hooks/useSensitiveDetection";
+// 页面壳逻辑（跨窗口导航 / 阅读加载 / 出场索引 / 能力桥）从本文件拆出（第三刀）
+import { useNovelPageShell } from "./hooks/useNovelPageShell";
 import { hoverActions } from "./store/useHoverStore";
 import { useConsistencyStore } from "./store/useConsistencyStore";
-import {
-  appearancesOf,
-  resetAppearances,
-  syncAppearances,
-} from "./store/useAppearanceStore";
-import { createNovelId } from "./services/novel-service";
-import {
-  applySettingTemplate,
-  exportSetting,
-  exportTextFile,
-  listSettingTemplates,
-  loadGlobalSettingCategories,
-  publishCategoryToGlobal,
-  referenceGlobalCategory,
-  removeSettingTemplate,
-  saveSettingTemplate,
-} from "./services/novel-service";
-import { formatNumberedLabel, volumeDisplayName } from "./novel-utils";
-import { toSettingCategory } from "@/shared/novel/setting-mappers";
+import { removeSettingTemplate } from "./services/novel-service";
 import {
   type EntityOpenPayload,
   type NovelEditorBridge,
 } from "../../utils/entity-jump";
-import type { EntityAppearance, NovelChapter, SettingCategory } from "./types";
 import "./index.scss";
 
 /** 书架 → 编辑器的打开请求：幂等 token 防止 StrictMode 下 effect 双消费 */
@@ -267,22 +251,46 @@ export default function NovelPage({
     packOpening,
   } = useNovelPage();
 
-  const { loadSnapshots, activeChapterId, searchBook } = data;
+  // ── 页面壳逻辑（跨窗口导航 / 阅读加载 / 出场索引 / 资料详情 / 能力桥）
+  // 搬到独立 hook（P2-11 第三刀），页面根只剩「取值 → 渲染」一条线
+  const {
+    handleToggleChapterStatus,
+    openAnchor,
+    handleOpenAnchorApplied,
+    handleLoadPrevChapter,
+    handleLoadNextChapter,
+    workMenuRef,
+    handleOpenRecoverySnapshots,
+    searchVolumes,
+    getAppearances,
+    detailHighlighted,
+    handleToggleHighlight,
+    handleSearch,
+    workNameOf,
+    activeWorkGenre,
+  } = useNovelPageShell({
+    data,
+    editor,
+    view,
+    terms,
+    openRequest,
+    onOpenRequestConsumed,
+    onEditorBridge,
+    handleSelectChapter,
+    handleRestoreRecovery,
+  });
+
+  const { activeChapterId, works } = data;
 
   /**
-   * 章节状态切换（草稿 ⇄ 完稿）后把顶栏保存指示器推到「已保存」。
+   * 正文区右下角 AI 动作组的收纳态（2.72.1）。
    *
-   * 状态切换是**即时落库**的直写动作（不走草稿防抖），落库后 saveState
-   * 还停在 idle「待输入」，作者会以为刚才那一下没生效。切换成功发起即
-   * 刷 saved + lastSavedAt，与正文保存共用同一根指示器。
+   * 两颗胶囊常驻时，正文右下角长期被「续写 / 救援」占掉一块，写长段落时
+   * 挡字（真机反馈）。改为默认只露一颗圆形 AI 按钮，点开才展开两颗胶囊 +
+   * 一枚收起键；续写进行中强制保持展开 —— 否则收起来就看不到进度与「正在续写」。
    */
-  const handleToggleChapterStatus = useCallback(
-    (chapterId: string) => {
-      data.toggleChapterStatus(chapterId);
-      editor.markSaved();
-    },
-    [data.toggleChapterStatus, editor],
-  );
+  const [aiFabOpen, setAiFabOpen] = useState(false);
+
 
 
   /**
@@ -309,16 +317,8 @@ export default function NovelPage({
       : "卡文救援（给几个互不相同的后续走向）";
 
   /**
-   * 右栏首屏 Tab 按数据定一次（O-14）。
-   *
-   * 必须等 `data.loading` 转 false 再判：装载中要素恒为 0，早判一次会把所有
-   * 书都判成「大纲」，老书作者原本的默认位置就丢了。`seedPanelTab` 自带
    * 「只生效一次」门闩，用户手动切过之后本 effect 即使再跑也不会改状态。
    */
-  useEffect(() => {
-    if (data.loading) return;
-    view.seedPanelTab(data.entities.length > 0);
-  }, [data.loading, data.entities.length]);
 
   /**
    * 正文字体：下载 / 列表 / @font-face 挂载 / 预览，都由这个 hook 持有。
@@ -328,58 +328,6 @@ export default function NovelPage({
     activeFamily: editor.settings.paperFont,
     onSelect: (family) => editor.updateSetting("paperFont", family),
   });
-
-  /**
-   * 阅读模式「滚动到首/尾自动加载上下章」：从 data.groups（卷按 sort、卷内
-   * 章按 sort 已排好）扁平化出全书有序章节 id，据此定位当前章的 prev/next。
-   *
-   * openAnchor 是一次性信号：'bottom' 表示这次切章要定位到文末（加载上一章），
-   * 'top' 定位到文首（加载下一章 / 正常切章）。EditorPane 消费后经回调清空。
-   */
-  const orderedChapterIds = useMemo(
-    () =>
-      data.groups.flatMap((group) =>
-        group.chapters.map((chapter) => chapter.id),
-      ),
-    [data.groups],
-  );
-  const [openAnchor, setOpenAnchor] = useState<"top" | "bottom">("top");
-  /**
-   * 正文区右下角 AI 动作组的收纳态（2.72.1）。
-   *
-   * 两颗胶囊常驻时，正文右下角长期被「续写 / 救援」占掉一块，写长段落时
-   * 挡字（真机反馈）。改为默认只露一颗圆形 AI 按钮，点开才展开两颗胶囊 +
-   * 一枚收起键；续写进行中强制保持展开 —— 否则收起来就看不到进度与「正在续写」。
-   */
-  const [aiFabOpen, setAiFabOpen] = useState(false);
-  /**
-   * 回收换章锚点的一次性信号。必须是稳定引用：EditorPane 的「换章滚动定位」
-   * effect 把它放在依赖数组里，若像之前那样传内联箭头函数，每次重渲染都会换
-   * 一个新引用 → effect 被反复触发 → 走到 `scrollTop = 0` 分支，表现为「选中
-   * 文字（setSelection 引起页面根重渲染）后正文自动跳回顶部」。
-   */
-  const handleOpenAnchorApplied = useCallback((): void => {
-    setOpenAnchor("top");
-  }, []);
-
-  const handleLoadPrevChapter = useCallback((): void => {
-    const index = orderedChapterIds.indexOf(data.activeChapterId ?? "");
-    const prevId = index > 0 ? orderedChapterIds[index - 1] : null;
-    if (!prevId) return;
-    setOpenAnchor("bottom");
-    handleSelectChapter(prevId);
-  }, [orderedChapterIds, data.activeChapterId, handleSelectChapter]);
-
-  const handleLoadNextChapter = useCallback((): void => {
-    const index = orderedChapterIds.indexOf(data.activeChapterId ?? "");
-    const nextId =
-      index >= 0 && index < orderedChapterIds.length - 1
-        ? orderedChapterIds[index + 1]
-        : null;
-    if (!nextId) return;
-    setOpenAnchor("top");
-    handleSelectChapter(nextId);
-  }, [orderedChapterIds, data.activeChapterId, handleSelectChapter]);
 
   /**
    * 敏感词检测：持久化登记 / 读盘 / 跳转消费都在这个 hook 里，
@@ -410,369 +358,22 @@ export default function NovelPage({
     consumeConsistencyJump();
   }, [consistencyJump, handleSelectChapter, consumeConsistencyJump]);
 
-  // 书架 → 编辑器：消费打开请求（token 守卫，StrictMode 双执行只消费一次）
-  const consumedTokenRef = useRef<number | null>(null);
-  const { reload, setActiveWorkId, selectChapter, works } = data;
-
-  /**
-   * 作品管理菜单的命令式句柄：空书架空态里的「新建作品」直接开它的创建弹框
-   * （创建弹框只此一份，不另抄一个同名 Modal）。
-   */
-  const workMenuRef = useRef<WorkManageMenuHandle>(null);
-  useEffect(() => {
-    if (!openRequest || consumedTokenRef.current === openRequest.token) return;
-    consumedTokenRef.current = openRequest.token;
-    void (async () => {
-      const { workId, chapterId, entityId } = openRequest;
-      // 书架新建的作品尚未进编辑器内存 → 先重载全量再选中
-      if (workId && !works.some((work) => work.id === workId)) {
-        await reload();
-      }
-      if (workId) setActiveWorkId(workId);
-      if (chapterId) selectChapter(chapterId);
-      // 资料卡放在切书之后：要素列表随 bundle 重载，提前开只会指向上一本书的 id
-      if (entityId) view.openEntityDetail(entityId);
-      onOpenRequestConsumed?.();
-    })();
-  }, [
-    openRequest,
-    works,
-    reload,
-    setActiveWorkId,
-    selectChapter,
-    view,
-    onOpenRequestConsumed,
-  ]);
-
-  /**
-   * 关系图窗口的「在主窗口打开资料卡」（R27 / S6）· 编辑器态。
-   *
-   * ⚠️ **本页不再自己监听 `rel-open-entity`**：以前窗口根与本页各挂一个监听，
-   * 事件一到两边同时动手 —— 窗口根先切了书，这张确认框才弹出来，用户看到的
-   * 就是「先切书、再问要不要切」。现在监听只在窗口根，本页通过
-   * `onEditorBridge` 把「保存 / 切书 / 开卡」的能力交出去，确认框只负责渲染。
-   */
-
-  // 快照抽屉按需加载：打开时才查该章的版本时间线
-  useEffect(() => {
-    if (!view.snapshotOpen || !activeChapterId) return;
-    void loadSnapshots(activeChapterId);
-  }, [view.snapshotOpen, activeChapterId, loadSnapshots]);
-
-  /**
-   * 崩溃恢复横幅的「查看快照」：切到出问题的那一章 → 展开快照抽屉 → 收起横幅。
-   *
-   * 三件事必须一起做：只开抽屉而不切章，用户看到的是「当前章还没有快照」，
-   * 会把这条提示当成误报；不收起横幅，则他在核对完之后还得再关一次。
-   */
-  const handleOpenRecoverySnapshots = useCallback((): void => {
-    const chapterId = data.recovery?.chapterId;
-    if (chapterId) data.selectChapter(chapterId);
-    view.openSnapshot();
-    handleRestoreRecovery();
-  }, [data, view, handleRestoreRecovery]);
-
-  /**
-   * 出场章数索引交给 store（渲染后同步）：
-   * 全书按章缓存，自动保存时只重扫「正在写的那一章」，
-   * 页面根不再持有这个索引 —— 保存正文不会再把整棵树推一遍。
-   */
-  useEffect(() => {
-    syncAppearances(data.chapters, terms);
-  }, [data.chapters, terms]);
-
-  // 切作品先清索引：上一本书的倒排索引留着会短暂读到别的书的出场章
-  useEffect(() => {
-    return () => resetAppearances();
-  }, [data.activeWorkId]);
-
-  /** 章节 id → 章（出场列表要把倒排索引的 id 还原成标题与序号） */
-  const chapterById = useMemo(() => {
-    const map = new Map<string, NovelChapter>();
-    for (const chapter of data.chapters) map.set(chapter.id, chapter);
-    return map;
-  }, [data.chapters]);
-
-  /**
-   * 检索面板的按卷筛选（P1-4）。
-   *
-   * `of` 走 chapterById 这张表而不是每次 `find`：检索命中上千章时，
-   * 「每命中一次扫一遍章节数组」会在渲染期变成千万级比较。
-   */
-  const searchVolumes = useMemo(
-    () => ({
-      options: data.volumes
-        .slice()
-        .sort((a, b) => a.sort - b.sort)
-        .map((volume) => ({
-          id: volume.id,
-          label: volumeDisplayName(
-            volume,
-            editor.settings.numberStyle,
-            editor.settings.volumeSuffix,
-          ),
-        })),
-      of: (chapterId: string) => chapterById.get(chapterId)?.volumeId ?? null,
-    }),
-    [
-      data.volumes,
-      chapterById,
-      editor.settings.numberStyle,
-      editor.settings.volumeSuffix,
-    ],
-  );
-
-  /**
-   * 出场章节（R21 升级）：读 store 的倒排索引，不再自己扫全书。
-   * 老实现在渲染体里对**每一章**跑 `findTermMatches`（字数 × 词条的正则），
-   * 详情卡开着时自动保存每 800ms 就触发一遍全书扫描。
-   */
-  const getAppearances = useCallback(
-    (entityId: string): EntityAppearance[] => {
-      const chapterIds = appearancesOf(entityId);
-      if (chapterIds.length === 0) return [];
-      const { numberStyle, chapterSuffix } = editor.settings;
-      const list: EntityAppearance[] = [];
-      for (const chapterId of chapterIds) {
-        const chapter = chapterById.get(chapterId);
-        if (!chapter) continue;
-        const number = data.chapterNumbers.get(chapterId) ?? 0;
-        list.push({
-          chapterId,
-          title: chapter.title,
-          label:
-            number > 0
-              ? formatNumberedLabel(numberStyle, chapterSuffix, number)
-              : "",
-        });
-      }
-      return list;
-    },
-    [chapterById, data.chapterNumbers, editor.settings],
-  );
-
-  const detailEntity = useMemo(
-    () =>
-      view.detailEntityId ? data.getEntityById(view.detailEntityId) : null,
-    [view.detailEntityId, data],
-  );
-
-  const detailHighlighted = useMemo(() => {
-    if (!detailEntity) return false;
-    return editor.settings.annotationTypes.includes(detailEntity.type);
-  }, [detailEntity, editor.settings.annotationTypes]);
-
-  const handleToggleHighlight = useCallback(() => {
-    if (!detailEntity) return;
-    editor.toggleAnnotationType(detailEntity.type);
-    view.showToast(
-      detailHighlighted
-        ? `已关闭「${detailEntity.name}」类型的高亮`
-        : `已在正文中高亮「${detailEntity.name}」`,
-      "info",
-    );
-  }, [detailEntity, detailHighlighted, editor, view]);
-
-  const handleSearch = useCallback(
-    (keyword: string) => searchBook(keyword),
-    [searchBook],
-  );
-
-  /** 作品 id → 书名：全局灵感搜索结果的来源标签 */
-  const workNameOf = useCallback(
-    (workId: string): string =>
-      data.works.find((work) => work.id === workId)?.name ?? "其他作品",
-    [data.works],
-  );
-
-  /**
-   * 当前作品题材：只给「AI 排阶梯」用（R-AI-18）—— 让生成的境界名贴合
-   * 本书世界观。未设置时传 null，prompt 走中性口径（不硬猜）。
-   */
-  const activeWorkGenre = useMemo(
-    () => data.works.find((work) => work.id === data.activeWorkId)?.genre ?? null,
-    [data.works, data.activeWorkId],
-  );
-
-  /**
-   * 把能力句柄交给窗口根（唯一监听 `rel-open-entity` 的地方）。
-   *
-   * `activeWorkId` 是**getter**：句柄在窗口根手里跨多次渲染存活，若传快照，
-   * 事件到来时会拿挂载那一刻的旧作品 id 去判定，异书确认就退化成「总是同书」。
-   */
-  useEffect(() => {
-    if (!onEditorBridge) return undefined;
-    onEditorBridge({
-      // ready：数据装载完成前 activeWorkId 恒为 ""，窗口根据此挂起跳转、
-      // 就绪后重判 —— 拿空 id 判定会把异书跳转误判成「空态直开」
-      ready: () => !data.loading,
-      activeWorkId: () => data.activeWorkId,
-      workNameOf,
-      switchWork: (workId) => data.setActiveWorkId(workId),
-      openEntity: (entityId) => view.openEntityDetail(entityId),
-      flushSave: () => editor.flushSave(),
-      toast: (text, tone) => view.showToast(text, tone),
-    });
-    return () => onEditorBridge(null);
-  }, [
-    onEditorBridge,
-    workNameOf,
-    data.loading,
-    data.activeWorkId,
-    data.setActiveWorkId,
-    editor.flushSave,
-    view.openEntityDetail,
-    view.showToast,
-  ]);
-
-  /** 预设模板列表：设定中心的模板库面板按需拉取（打开时才读库） */
-  const [settingTemplates, setSettingTemplates] = useState<
-    Array<{ id: string; name: string; createdAt: number }>
-  >([]);
-  const refreshTemplates = useCallback(() => {
-    void listSettingTemplates().then((list) =>
-      setSettingTemplates(
-        list.map((item) => ({
-          id: item.id,
-          name: item.name,
-          createdAt: item.createdAt,
-        })),
-      ),
-    );
-  }, []);
-
-  // onExportCard 为同步签名（EntityPanel 透传链），异步导出在此收口
-  const triggerExportCard = useCallback(() => {
-    void handleExportCard();
-  }, [handleExportCard]);
-
-  /**
-   * 从角色卡进设定中心：直接落到境界体系那一个分类
-   *
-   * 传 focusId 而不是让组件自己猜 —— 同一本书可能还有「功法等级」等分类，
-   * 作者从「当前境界」点进来想看的就是境界阶梯。还没有境界体系时传 null，
-   * 由组件落在空态上（空态里有「新建境界体系」的入口）。
-   */
-  const openSettingCenterForRealm = useCallback(() => {
-    view.openSettingCenter(data.realmCategory?.id ?? null);
-  }, [view, data.realmCategory]);
-
-  /** 导出设定：JSON 供再导入，Markdown 供人读 */
-  const handleExportSetting = useCallback(
-    (categoryId: string, format: "json" | "markdown") => {
-      void (async () => {
-        const category = data.settings.find((item) => item.id === categoryId);
-        if (!category) return;
-        const payload = await exportSetting(data.activeWorkId);
-        const picked = payload.categories.filter(
-          (item) => item.name === category.name,
-        );
-        const scope = picked.length > 0 ? picked : payload.categories;
-        const base = `${workNameOf(data.activeWorkId)}-设定-${category.name}`;
-        if (format === "json") {
-          await exportTextFile(
-            base,
-            JSON.stringify({ ...payload, categories: scope }, null, 2),
-            "json",
-            "JSON 文件",
-          );
-          return;
-        }
-        const lines: string[] = [`# ${category.name}`, ""];
-        if (category.note) lines.push(category.note, "");
-        for (const level of category.levels) {
-          const alias =
-            level.aliases.length > 0
-              ? `（别名：${level.aliases.join("、")}）`
-              : "";
-          lines.push(
-            `- **${level.rank}. ${level.name}**${alias} ${level.note}`,
-          );
-        }
-        await exportTextFile(base, lines.join("\n"), "md", "Markdown 文件");
-      })();
-    },
-    [data.settings, data.activeWorkId, workNameOf],
-  );
-
-  const handleSaveSettingTemplate = useCallback(
-    (categoryId: string, name: string) => {
-      void saveSettingTemplate(createNovelId("st"), name, data.activeWorkId, [
-        categoryId,
-      ]).then((ok) => {
-        if (ok) void refreshTemplates();
-      });
-    },
-    [data.activeWorkId, refreshTemplates],
-  );
-
-  const handleApplySettingTemplate = useCallback(
-    (templateId: string) => {
-      void applySettingTemplate(templateId, data.activeWorkId).then(() => {
-        void refreshTemplates();
-        void data.reload();
-      });
-    },
-    [data, refreshTemplates],
-  );
-
-  // ── 全局设定中心联动（1.4x，REQ-041 / REQ-042）：本书设定中心的引用 / 上架 ──
-
-  /** 全局库分类（「从全局库选择」选择器展示用）；打开选择器时才读，低频 */
-  const [globalSettingCategories, setGlobalSettingCategories] = useState<
-    SettingCategory[]
-  >([]);
-
-  /**
-   * 全局库分类（D2 选择器数据源）。
-   *
-   * 映射统一走 `@/shared/novel/setting-mappers`（N-06）：全局库无作品归属 →
-   * `workId: ""`，`refCount` 带上（选择器显示「N 部书引用」），缺字段按同一套
-   * 兜底口径回退 —— 此前这里内联了一份**无兜底**的映射，与全局窗口那份各写一遍。
-   */
-  const refreshGlobalCategories = useCallback(() => {
-    void loadGlobalSettingCategories().then((list) =>
-      setGlobalSettingCategories(
-        list.map((item) =>
-          toSettingCategory(item, { workId: "", withRefCount: true }),
-        ),
-      ),
-    );
-  }, []);
-
-  /**
-   * 建立引用（D2）：主进程写入本书镜像（只读、随全局实时同步）；
-   * 成功后重载本书设定 —— 新引用的分类即出现在左栏（带「全局 · 自动同步」徽标）。
-   */
-  const handleReferenceGlobal = useCallback(
-    async (globalCategoryId: string): Promise<boolean> => {
-      const ok = await referenceGlobalCategory(
-        data.activeWorkId,
-        globalCategoryId,
-      );
-      if (ok) await data.reload();
-      return ok;
-    },
-    [data],
-  );
-
-  /**
-   * 放置到全局（D3）：`cancel` 先探同名，命中返回 `{ok:false, conflict:true}`
-   * 由组件弹冲突确认（默认新建副本）；以 `duplicate` 再调一次即复制快照上架。
-   */
-  const handlePublishGlobal = useCallback(
-    (categoryId: string, conflict: "duplicate" | "cancel") =>
-      publishCategoryToGlobal(data.activeWorkId, categoryId, conflict),
-    [data.activeWorkId],
-  );
-
-  /** 引用 / 上架的轻提示：复用页面既有 toast（引用镜像同步成功等） */
-  const handleSettingNotify = useCallback(
-    (text: string, tone?: "success" | "info" | "warning" | "error") => {
-      view.showToast(text, tone);
-    },
-    [view],
-  );
+  // 设定中心联动（预设模板 / 全局库引用与上架）搬到独立 hook（P2-11）：
+  // 这一整块是异步编排，只依赖 data / view / workNameOf，页面只做装配。
+  const {
+    settingTemplates,
+    refreshTemplates,
+    triggerExportCard,
+    openSettingCenterForRealm,
+    handleExportSetting,
+    handleSaveSettingTemplate,
+    handleApplySettingTemplate,
+    globalSettingCategories,
+    refreshGlobalCategories,
+    handleReferenceGlobal,
+    handlePublishGlobal,
+    handleSettingNotify,
+  } = useNovelSettingCenter({ data, view, workNameOf, handleExportCard });
 
   /** 删除类型弹框用：该自建类型下现有多少张要素卡（当前作品口径） */
   const usageCountOf = useCallback(
@@ -799,6 +400,8 @@ export default function NovelPage({
               onOpenSnapshots={handleOpenRecoverySnapshots}
             />
           )}
+          {/* 视图开关（左右栏 / 抽屉 / 设定中心 / 阅读模式）由顶栏自己订阅
+              useNovelViewStore —— 这里不再透传 11 个 props，见组件文件头 */}
           <NovelTopBar
             works={data.works}
             activeWorkId={data.activeWorkId}
@@ -807,11 +410,6 @@ export default function NovelPage({
             menuRef={workMenuRef}
             volumeName={breadcrumb.volumeName}
             chapterName={breadcrumb.chapterName}
-            leftOpen={view.leftOpen}
-            rightOpen={view.rightOpen}
-            settingsOpen={view.rightDrawer === "settings"}
-            settingCenterOpen={view.settingCenterOpen}
-            readMode={editor.settings.readMode}
             onSelectWork={(workId) => void handleSelectWork(workId)}
             onCreateWork={handleCreateWork}
             onRenameWork={handleRenameWork}
@@ -823,27 +421,14 @@ export default function NovelPage({
             onExportVolume={() => void handleExportVolume()}
             onExportChapter={() => void handleExportChapter()}
             onExportDocx={(scope) => void handleExportDocx(scope)}
-            onToggleLeft={view.toggleLeft}
-            onToggleRight={view.toggleRight}
-            onToggleSettings={view.toggleSettings}
-            onToggleReadMode={() =>
-              editor.updateSetting("readMode", !editor.settings.readMode)
-            }
-            snapshotOpen={view.rightDrawer === "snapshot"}
             onOpenPack={openPackWindow}
             packOpening={packOpening}
-            onToggleSettingCenter={view.toggleSettingCenter}
-            onToggleHistory={view.toggleSnapshot}
             /* REQ-061：AI 续写已搬到正文区右下角的悬浮按钮，顶栏不再放这颗闪电 */
-            /* REQ-053：浮层（设定中心 / 类型管理 Modal）开着时，点击顶栏即离开浮层 ——
-             它们铺满视口的 wrap 会吃掉同一次点击，让「行囊 / 小说设定」需要点两次 */
-            onDismissOverlays={view.dismissPageOverlays}
           />
         </div>
 
         <div className="nv-page__body">
           <ChapterTree
-            collapsed={!view.leftOpen}
             groups={data.groups}
             chapterNumbers={data.chapterNumbers}
             numberStyle={editor.settings.numberStyle}
@@ -1075,38 +660,29 @@ export default function NovelPage({
             {/* 悬浮卡自己订阅 hover store：指针扫过正文不再推整棵树 */}
             <HoverEntityCard onOpenDetail={handleOpenEntity} />
 
+            {/* 开合由浮层自己订阅 store：Ctrl+P 的开关语义不进页面根 */}
             <ChapterJumpPalette
-              open={view.jumpOpen}
               chapters={data.chapters}
               onSelect={handleSelectChapter}
-              onClose={view.closeJump}
             />
 
             {/* 右侧只有一格抽屉位：两个浮层读同一个派生值 `rightDrawer`，
                 渲染与顶栏高亮同源（见 useNovelViewState 的注释）。
                 关闭统一走 closeRightDrawer —— 一次关干净，不会「关掉排版露出快照」。 */}
             <SnapshotDrawer
-              open={view.rightDrawer === "snapshot"}
               snapshots={data.snapshots}
               activeChapterId={data.activeChapterId}
               currentContent={
                 data.activeChapter ? data.liveContentOf(data.activeChapter) : ""
               }
-              onClose={view.closeRightDrawer}
               onRollback={(snapshotId, snapshotTime) =>
                 void handleRollback(snapshotId, snapshotTime)
               }
               onSaveVersion={(label) => void handleSaveVersion(label)}
             />
 
-            <SettingsDrawer
-              open={view.rightDrawer === "settings"}
-              settings={editor.settings}
-              onUpdate={editor.updateSetting}
-              onToggleAnnotationType={editor.toggleAnnotationType}
-              onClose={view.closeRightDrawer}
-              paperFonts={paperFonts}
-            />
+            {/* 开合与排版设置由抽屉自己订阅 store（P2-11 第三刀），只剩字体状态要传 */}
+            <SettingsDrawer paperFonts={paperFonts} />
 
             {/*
               全局灵感抽屉（O-12）：「查看全部 →」的落点。复用窗口级

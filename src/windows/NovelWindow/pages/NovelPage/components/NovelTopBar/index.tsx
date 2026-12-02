@@ -18,7 +18,13 @@ import packSvg from "@/assets/novel/pack.svg?raw";
 import readModeSvg from "@/assets/novel/read-mode.svg?raw";
 import { SAVE_STATE_TEXT } from "../../novel-config";
 import { formatClock, formatThousands, type WorkMeta } from "../../novel-utils";
-import { useSaveState, editorActions } from "../../store/useNovelEditorStore";
+import { useSaveState, editorActions, useNovelEditorStore } from "../../store/useNovelEditorStore";
+import {
+  selectEffectiveLeftOpen,
+  selectEffectiveRightOpen,
+  selectRightDrawer,
+  useNovelViewStore,
+} from "../../store/useNovelViewStore";
 import WorkManageMenu, { type WorkManageMenuHandle } from "../WorkManageMenu";
 import type { NovelWork } from "../../types";
 import "./index.scss";
@@ -32,21 +38,6 @@ interface NovelTopBarProps {
   workMeta: Map<string, WorkMeta>;
   volumeName: string;
   chapterName: string;
-  leftOpen: boolean;
-  rightOpen: boolean;
-  settingsOpen: boolean;
-  /** 历史快照抽屉开合状态：菜单项呈勾选态 */
-  snapshotOpen: boolean;
-  /** 设定中心（本书设定）开合状态：菜单项呈勾选态 */
-  settingCenterOpen: boolean;
-  /**
-   * 阅读模式是否开启（O-05）。
-   *
-   * 状态本身住在 `EditorSettings`（store）：它是排版偏好的一个字段，抽屉里也
-   * 有同一个开关。顶栏这颗只是「可见入口」——两处必须读同一个源，否则会出现
-   * 「顶栏显示开了、正文还能改」这种自相矛盾。
-   */
-  readMode: boolean;
   onSelectWork: (workId: string) => void;
   onCreateWork: (name: string, genre?: string) => boolean;
   onRenameWork: (name: string) => boolean;
@@ -65,11 +56,6 @@ interface NovelTopBarProps {
   onExportChapter: () => void;
   /** 导出 Word（P1-3）：整本 / 当前卷 / 当前章 */
   onExportDocx: (scope: "book" | "volume" | "chapter") => void;
-  onToggleLeft: () => void;
-  onToggleRight: () => void;
-  onToggleSettings: () => void;
-  /** 历史快照按钮即开关：开 → 关 → 开 循环切换 */
-  onToggleHistory: () => void;
   /** 行囊：唤起独立行囊窗口（单实例，重复点击仅聚焦），Ctrl+Shift+B 同效 */
   onOpenPack: () => void;
   /**
@@ -84,25 +70,8 @@ interface NovelTopBarProps {
    * 这里只换内容（图标 → 转圈），把点击留着。
    */
   packOpening?: boolean;
-  /**
-   * 设定中心（本书设定）：按钮即开关 —— 再点一次收起（REQ-050 修法 ③）。
-   * 与「快照」「排版」一致的 toggle 语义，避免「第二次点击看起来没反应」。
-   */
-  onToggleSettingCenter: () => void;
-  /** 阅读模式开关（O-05）：F12 同效 */
-  onToggleReadMode: () => void;
   /** 返回书架（书架主页接入后传入）；未传则不渲染返回按钮 */
   onBackToShelf?: () => void;
-  /**
-   * 「点击已真正落到顶栏上」时的通知：由页面注入，用一次状态更新收掉页内浮层
-   * （设定中心 / 类型管理的 Modal 遮罩）。REQ-053 见 `useNovelViewState` 的注释。
-   *
-   * 为什么挂在 **click 捕获阶段**而不是 mousedown：mousedown 就把浮层关掉的话，
-   * 遮罩会立刻回到「正在退场但仍铺满视口」的状态（antd 离场动画期间 wrap 还在），
-   * 紧接着的 mouseup / click 又被它吃掉 —— 等于白改一层。click 已经派发到按钮，
-   * 这时候收浮层才不会反过来抢走同一次点击。
-   */
-  onDismissOverlays?: () => void;
 }
 
 /**
@@ -110,7 +79,13 @@ interface NovelTopBarProps {
  *
  * 保存状态只占一格，不加 spinner 遮罩——这是「零打断」原则在顶栏上的体现。
  *
- * 保存态由本组件直接订阅 store：打字时它每键都在变，若由页面根持有再透传，
+ * **视图开关自己订阅 store（P2-11 第三刀）**：三栏开合、右栏抽屉、设定中心、
+ * 阅读模式这些字段原先由 `NovelPage.tsx` 取出后透传 11 个 props（含 5 个
+ * `onToggleXxx`）。它们只在这里被读、只在这里被点，透传一趟等于让页面根
+ * 为「左栏收起来了」重渲染整棵树。现在直接读 `useNovelViewStore` /
+ * `useNovelEditorStore`，页面根不再持有这些字段。
+ *
+ * 保存态同理由本组件直接订阅 store：打字时它每键都在变，若由页面根持有再透传，
  * 每敲一个字都要把整棵树推一遍。
  *
  * **入口收敛（O-02 / O-01，v2.57）**：原来六颗无文字图标同权平铺，其中两颗是
@@ -130,12 +105,6 @@ export default function NovelTopBar({
   workMeta,
   volumeName,
   chapterName,
-  leftOpen,
-  rightOpen,
-  settingsOpen,
-  snapshotOpen,
-  settingCenterOpen,
-  readMode,
   onSelectWork,
   onCreateWork,
   onRenameWork,
@@ -146,15 +115,8 @@ export default function NovelTopBar({
   onExportVolume,
   onExportChapter,
   onExportDocx,
-  onToggleLeft,
-  onToggleRight,
-  onToggleSettings,
-  onToggleSettingCenter,
-  onToggleHistory,
-  onToggleReadMode,
   onOpenPack,
   onBackToShelf,
-  onDismissOverlays,
   packOpening = false,
   aiVisible = true,
 }: NovelTopBarProps) {
@@ -163,6 +125,27 @@ export default function NovelTopBar({
   const [moreOpen, setMoreOpen] = useState(false);
   /** 失败态的重试进行中：只用来挡住连点，不接管 saveState（那是 store 的事） */
   const [retrying, setRetrying] = useState(false);
+
+  // ── 视图开关：谁用谁订阅（见文件头注释）─────────────────────────
+  // 左右栏读的是**派生值**（专注模式下让位），与侧栏实际是否可见同源
+  const leftOpen = useNovelViewStore(selectEffectiveLeftOpen);
+  const rightOpen = useNovelViewStore(selectEffectiveRightOpen);
+  const rightDrawer = useNovelViewStore(selectRightDrawer);
+  const settingsOpen = rightDrawer === "settings";
+  const snapshotOpen = rightDrawer === "snapshot";
+  const settingCenterOpen = useNovelViewStore((state) => state.settingCenterOpen);
+  const readMode = useNovelEditorStore((state) => state.settings.readMode);
+
+  const toggleLeft = useNovelViewStore((state) => state.toggleLeft);
+  const toggleRight = useNovelViewStore((state) => state.toggleRight);
+  const toggleSettings = useNovelViewStore((state) => state.toggleSettings);
+  const toggleSnapshot = useNovelViewStore((state) => state.toggleSnapshot);
+  const toggleSettingCenter = useNovelViewStore(
+    (state) => state.toggleSettingCenter,
+  );
+  const dismissPageOverlays = useNovelViewStore(
+    (state) => state.dismissPageOverlays,
+  );
 
   /**
    * 保存失败 → 点击即重试（O-08）。
@@ -202,7 +185,6 @@ export default function NovelTopBar({
   const handleClickCapture = (
     event: ReactMouseEvent<HTMLDivElement>,
   ): void => {
-    if (!onDismissOverlays) return;
     const target = event.target;
     if (
       target instanceof Element &&
@@ -210,7 +192,7 @@ export default function NovelTopBar({
     ) {
       return;
     }
-    onDismissOverlays();
+    dismissPageOverlays();
   };
 
   /**
@@ -284,8 +266,8 @@ export default function NovelTopBar({
 
   const handleMoreClick: MenuProps["onClick"] = ({ key }) => {
     setMoreOpen(false);
-    if (key === "setting") onToggleSettingCenter();
-    else if (key === "snapshot") onToggleHistory();
+    if (key === "setting") toggleSettingCenter();
+    else if (key === "snapshot") toggleSnapshot();
     else if (key === "pack") onOpenPack();
   };
 
@@ -386,7 +368,7 @@ export default function NovelTopBar({
         <Tooltip title={leftOpen ? "收起章节栏" : "展开章节栏"}>
           <Button
             className={`nv-topbar__icon${leftOpen ? " is-on" : ""}`}
-            onClick={onToggleLeft}
+            onClick={toggleLeft}
             aria-label="章节栏"
             aria-pressed={leftOpen}
           >
@@ -396,7 +378,7 @@ export default function NovelTopBar({
         <Tooltip title={rightOpen ? "收起支撑面板" : "展开支撑面板"}>
           <Button
             className={`nv-topbar__icon${rightOpen ? " is-on" : ""}`}
-            onClick={onToggleRight}
+            onClick={toggleRight}
             aria-label="支撑面板"
             aria-pressed={rightOpen}
           >
@@ -411,7 +393,7 @@ export default function NovelTopBar({
         <Tooltip title={`阅读模式 · ${keysOf("toggleReadMode")}`}>
           <Button
             className={`nv-topbar__icon nv-topbar__icon--read${readMode ? " is-on" : ""}`}
-            onClick={onToggleReadMode}
+            onClick={() => editorActions.updateSetting("readMode", !readMode)}
             aria-label="阅读模式"
             aria-pressed={readMode}
           >
@@ -427,7 +409,7 @@ export default function NovelTopBar({
         <Tooltip title="排版与偏好 · 本书外观">
           <Button
             className={`nv-topbar__icon${settingsOpen ? " is-on" : ""}`}
-            onClick={onToggleSettings}
+            onClick={toggleSettings}
             aria-label="排版与偏好"
             aria-pressed={settingsOpen}
             data-drawer-keep-open="settings"

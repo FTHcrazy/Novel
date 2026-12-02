@@ -4,15 +4,17 @@ import { CloseOutlined, DiffOutlined, SaveOutlined } from "@ant-design/icons";
 import { diffLines, countDiff, type DiffLine } from "@/shared/novel/text-diff";
 import { formatClock, formatThousands } from "../../novel-utils";
 import type { NovelSnapshot } from "../../types";
+import {
+  selectRightDrawer,
+  useNovelViewStore,
+} from "../../store/useNovelViewStore";
 import "./index.scss";
 
 interface SnapshotDrawerProps {
-  open: boolean;
   snapshots: NovelSnapshot[];
   activeChapterId: string | null;
   /** 当前正文：手动版本「与当前对比」的右侧 */
   currentContent: string;
-  onClose: () => void;
   onRollback: (snapshotId: string, snapshotTime: number) => void;
   /** 存为版本：备注由抽屉收集（空串 = 不写备注） */
   onSaveVersion: (label: string) => void;
@@ -38,14 +40,21 @@ const DIFF_RENDER_LIMIT = 120;
  * 两类共用一张表与同一套回滚路径，区别只在展示与回收策略。
  */
 export default function SnapshotDrawer({
-  open,
   snapshots,
   activeChapterId,
   currentContent,
-  onClose,
   onRollback,
   onSaveVersion,
 }: SnapshotDrawerProps) {
+  /**
+   * 开合从视图 store 读（P2-11 第三刀）：抽屉只有这一处用 open / onClose，
+   * 原来由 `NovelPage.tsx` 传 `view.rightDrawer === "snapshot"` + `view.closeRightDrawer`。
+   * 读派生值而不是 `snapshotOpen` 布尔 —— 与「右栏只有一格位置」的真相同源。
+   */
+  const open = useNovelViewStore(
+    (state) => selectRightDrawer(state) === "snapshot",
+  );
+  const onClose = useNovelViewStore((state) => state.closeRightDrawer);
   const rootRef = useRef<HTMLElement>(null);
   /** 备注输入是否展开（null = 收起）：不常写备注的人不该先看到一排输入框 */
   const [labelDraft, setLabelDraft] = useState<string | null>(null);

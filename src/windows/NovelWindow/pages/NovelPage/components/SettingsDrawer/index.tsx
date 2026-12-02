@@ -9,25 +9,22 @@ import {
 } from "../../novel-config";
 import { useEntityTypeMeta } from "../../hooks/entity-types-context";
 import { formatNumberedLabel, formatThousands } from "../../novel-utils";
-import type {
-  EditorSettings,
-  EntityType,
-  LabelNumberStyle,
-  WordCountMode,
-} from "./../../types";
+import type { LabelNumberStyle, WordCountMode } from "./../../types";
+import { useNovelEditorStore } from "../../store/useNovelEditorStore";
+import { selectRightDrawer, useNovelViewStore } from "../../store/useNovelViewStore";
 import FontPicker from "./FontPicker";
 import type { usePaperFonts } from "../../hooks/usePaperFonts";
 import "./index.scss";
 
+/**
+ * 抽屉的 props 只剩「页面级资源」。
+ *
+ * 开合（open / onClose）、排班设置（settings / onUpdate / onToggleAnnotationType）
+ * 都是 store 里的既有事实，原先由 `NovelPage.tsx` 逐一透传（P2-11 第三刀前是 5 个
+ * props）。谁用谁订阅：这里读 `useNovelViewStore`（开合）与 `useNovelEditorStore`
+ * （设置），页面根不再持有这些字段。
+ */
 interface SettingsDrawerProps {
-  open: boolean;
-  settings: EditorSettings;
-  onUpdate: <K extends keyof EditorSettings>(
-    key: K,
-    value: EditorSettings[K],
-  ) => void;
-  onToggleAnnotationType: (type: EntityType) => void;
-  onClose: () => void;
   /** 正文字体状态（由 NovelPage 持有，经这里转交 FontPicker） */
   paperFonts?: ReturnType<typeof usePaperFonts>;
 }
@@ -39,14 +36,18 @@ interface SettingsDrawerProps {
  * 阅读底色不在这里提供——跟随主窗口主题才能保证「所有窗口同一套主题色」，
  * 主题切换入口按 AGENTS.md 6.1.1 统一放在主界面侧边栏底部。
  */
-export default function SettingsDrawer({
-  open,
-  settings,
-  onUpdate,
-  onToggleAnnotationType,
-  onClose,
-  paperFonts,
-}: SettingsDrawerProps) {
+export default function SettingsDrawer({ paperFonts }: SettingsDrawerProps) {
+  // 开合读派生值（「右栏只有一格位置」，与顶栏高亮同源）
+  const open = useNovelViewStore(
+    (state) => selectRightDrawer(state) === "settings",
+  );
+  const onClose = useNovelViewStore((state) => state.closeRightDrawer);
+  const settings = useNovelEditorStore((state) => state.settings);
+  const onUpdate = useNovelEditorStore((state) => state.updateSetting);
+  const onToggleAnnotationType = useNovelEditorStore(
+    (state) => state.toggleAnnotationType,
+  );
+
   const { metaOf, filterOrder } = useEntityTypeMeta();
   const rootRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);

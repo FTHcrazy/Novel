@@ -1,5 +1,6 @@
 import {
   buildSearchSnippet,
+  countTextOccurrences,
   type ChapterPositionMap,
   type LastPosition,
 } from "../novel-utils";
@@ -42,7 +43,8 @@ import type {
  *
  * 全部数据持久化在主进程 userDb 的 novel_* 表（需求稿 v0.4 §7），
  * 这里只做语义化转发，不含业务逻辑、不导入 React。
- * 全书检索在渲染层基于已装载的章节内存完成（无 IPC 往返）。
+ * 全书检索自 P2-12 起也下推主进程（`fetchSearchBook`）：正文不再整体搬进渲染层；
+ * 渲染层只保留 `searchAcrossBook` 这一个纯函数，用于「草稿还没落库」的章补算。
  */
 
 /** 生成带随机后缀的行 ID —— 定义在 shared（行囊模块跨窗口共用），此处转发 */
@@ -271,7 +273,37 @@ export async function createChapterSnapshot(
   return window.electronAPI!.novel.createSnapshot(chapterId, content, wordCount, label);
 }
 
-/** 全书检索：按章节聚合命中次数（内存计算，需求稿 R10） */
+/**
+ * 全书检索（P2-12）：正文留在主进程，只回「哪章命中 / 几处 / 片段」。
+ *
+ * 为什么不下在渲染层：旧做法要先 `ensureAllContents` 把整本正文搬进渲染进程再逐章
+ * indexOf —— 2000 章 × 3000 字 ≈ 12 MB 字符串（实际内存两三倍），首搜要等一遍全量
+ * IPC，而 `novel_chapters.content` 本来就在库里。主进程用 `instr()` 只捞命中章。
+ *
+ * `id` 由这里补：UI 列表与高亮都拿它当 key，主进程不必知道这个细节。
+ */
+export async function fetchSearchBook(
+  workId: string,
+  keyword: string,
+): Promise<SearchHit[]> {
+  const trimmed = keyword.trim();
+  if (!trimmed || !workId) return [];
+  const hits = await window.electronAPI!.novel.searchBook(workId, trimmed);
+  return hits.map((hit) => ({
+    id: `${hit.chapterId}-${trimmed}`,
+    chapterId: hit.chapterId,
+    chapterTitle: hit.chapterTitle,
+    count: hit.count,
+    snippet: hit.snippet,
+  }));
+}
+
+/**
+ * 全书检索的**渲染层**实现：只用于补算「正文还没落库」的章（当前章草稿）。
+ *
+ * 主进程读的是库里的正文，作者此刻改的字可能还在 800ms 防抖里；这条路径把
+ * `liveContentOf` 拿到的正文喂进来，口径（区分大小写的全等子串）与主进程一致。
+ */
 export async function searchAcrossBook(
   keyword: string,
   chapters: NovelChapter[],
@@ -286,7 +318,7 @@ export async function searchAcrossBook(
   //    会卡住输入法。改成 indexOf 计数：未命中章一次扫描、零分配、零摘要。
   const hits: SearchHit[] = [];
   for (const chapter of chapters) {
-    const count = countOccurrences(chapter.content, trimmed);
+    const count = countTextOccurrences(chapter.content, trimmed);
     if (count === 0) continue;
     hits.push({
       id: `${chapter.id}-${trimmed}`,
@@ -297,17 +329,6 @@ export async function searchAcrossBook(
     });
   }
   return hits.sort((a, b) => b.count - a.count);
-}
-
-/** 子串出现次数：indexOf 循环，不切开字符串（零中间数组） */
-function countOccurrences(haystack: string, needle: string): number {
-  let count = 0;
-  let at = haystack.indexOf(needle);
-  while (at !== -1) {
-    count += 1;
-    at = haystack.indexOf(needle, at + needle.length);
-  }
-  return count;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useNovelViewStore } from "../store/useNovelViewStore";
 
 // 宽度持久化走 IPC，测试里不需要真实现
 vi.mock("../services/novel-service", () => ({
@@ -8,6 +9,13 @@ vi.mock("../services/novel-service", () => ({
 }));
 
 const { useNovelViewState } = await import("./useNovelViewState");
+
+// store 是模块级单例，用例之间会串状态 —— toggle 类 action 依赖前值
+// （`snapshotOpen: !state.snapshotOpen`），不 reset 的话上一个用例开着的
+// 抽屉会让下一个用例的第一击把抽屉关上。每个用例前回到初始态。
+beforeEach(() => {
+  useNovelViewStore.getState().reset();
+});
 
 describe("useNovelViewState · 打开要素详情时切回「要素」tab", () => {
   beforeEach(() => {

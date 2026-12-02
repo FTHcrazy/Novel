@@ -23,6 +23,21 @@ function channelBody(channel: string): string {
   return HANDLERS.slice(start, next < 0 ? HANDLERS.length : next);
 }
 
+/** 去掉注释：说明文字里会抄着旧写法，不该算命中（AGENTS §6.6 反向断言前置） */
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+/** 截取某个顶层函数的函数体（到下一个顶层 `function ` / `export function` 为止） */
+function functionBody(name: string): string {
+  const start = HANDLERS.indexOf(`function ${name}`);
+  if (start < 0) throw new Error(`未找到函数 ${name}`);
+  const next = HANDLERS.indexOf("\nfunction ", start + 1);
+  return stripComments(HANDLERS.slice(start, next < 0 ? HANDLERS.length : next));
+}
+
+const RECOVERY_BODY = functionBody("buildRecovery");
+
 describe("P1-3 删作品级联清理行囊（守卫）", () => {
   const body = channelBody("novel-work-delete");
 
@@ -91,32 +106,31 @@ describe("P1-9 崩溃恢复判定（守卫）", () => {
   });
 
   it("buildRecovery 以「快照与正文不一致」为判据，JOIN 章节表并排除孤儿快照", () => {
-    const start = HANDLERS.indexOf("function buildRecovery");
-    const body = HANDLERS.slice(start, start + 1400);
-    expect(body).toContain("JOIN novel_chapters c ON c.id = s.chapter_id");
-    expect(body).toContain("c.content <> s.content");
-    expect(body).toContain("ORDER BY s.created_at DESC LIMIT 1");
+    expect(RECOVERY_BODY).toContain("JOIN novel_chapters c ON c.id = s.chapter_id");
+    // P2-13：快照正文压缩后不能在 SQL 里比字符串（BLOB 与 TEXT 永不相等），
+    // 判据改在 JS 里逐条解码后比 —— 少一边都会让横幅条条误报或永不出现
+    expect(RECOVERY_BODY).not.toContain("c.content <> s.content");
+    expect(RECOVERY_BODY).toContain("decodeSnapshotContent({");
+    expect(RECOVERY_BODY).toContain("ORDER BY s.created_at DESC");
     // 老写法：只取全局最新快照，会被孤儿快照或「恰好最后写快照那一章」带偏
-    expect(body).not.toContain(
+    expect(HANDLERS).not.toContain(
       "SELECT * FROM novel_snapshots ORDER BY created_at DESC LIMIT 1",
     );
   });
 
   it("崩溃恢复的快照查询必须带时间下界 —— 否则每次装载全表扫 4 万条正文", () => {
-    const start = HANDLERS.indexOf("function buildRecovery");
-    const body = HANDLERS.slice(start, start + 1400);
-    // 必须先把时间下界写进 WHERE，再让 content 比较参与过滤
-    expect(body).toContain("s.created_at >= ?");
-    expect(body).toContain("RECOVERY_SNAPSHOT_WINDOW_MS");
+    // 必须先把时间下界写进 WHERE，再让正文比较参与过滤
+    expect(RECOVERY_BODY).toContain("s.created_at >= ?");
+    expect(RECOVERY_BODY).toContain("RECOVERY_SNAPSHOT_WINDOW_MS");
+    // 解码比较在 JS 里做，必须同时封顶条数，否则「什么都没改」时会扫全表
+    expect(RECOVERY_BODY).toContain("SNAPSHOT_SCAN_LIMIT");
   });
 
   it("恢复提示同一会话只报一次 —— 会话令牌对账，重进编辑器 / 切书不再重复弹", () => {
-    const start = HANDLERS.indexOf("function buildRecovery");
-    const body = HANDLERS.slice(start, start + 2400);
     // 先对账（已上报过本会话 → 早退），后查快照；报过即记账
-    expect(body.indexOf("RECOVERY_REPORTED_KEY")).toBeGreaterThan(-1);
-    expect(body.indexOf("RECOVERY_REPORTED_KEY")).toBeLessThan(
-      body.indexOf("JOIN novel_chapters"),
+    expect(RECOVERY_BODY.indexOf("RECOVERY_REPORTED_KEY")).toBeGreaterThan(-1);
+    expect(RECOVERY_BODY.indexOf("RECOVERY_REPORTED_KEY")).toBeLessThan(
+      RECOVERY_BODY.indexOf("JOIN novel_chapters"),
     );
   });
 

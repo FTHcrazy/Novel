@@ -11,14 +11,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource } from "./novel-page-source";
 
-const USE_NOVEL_PAGE = readFileSync(
-  path.resolve(
-    process.cwd(),
-    "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts",
-  ),
-  "utf8",
-);
+/** 门控接线已拆到 `useNovelAiGate` + 各 AI 域，读拼装视图 */
+const USE_NOVEL_PAGE = readNovelPageSource();
 const NOVEL_PAGE = readFileSync(
   path.resolve(process.cwd(), "src/windows/NovelWindow/pages/NovelPage/NovelPage.tsx"),
   "utf8",

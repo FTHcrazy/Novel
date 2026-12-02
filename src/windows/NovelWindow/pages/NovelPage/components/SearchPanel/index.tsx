@@ -81,6 +81,7 @@ export default function SearchPanel({
   const setKeyword = useSearchStore((state) => state.setKeyword);
   const setScope = useSearchStore((state) => state.setScope);
   const clear = useSearchStore((state) => state.clear);
+  const rerun = useSearchStore((state) => state.rerun);
   // 最近搜索 chips 行横向溢出时两端渐隐提示（滚动条为隐藏设计）
   const { ref: chipsRef, fadeLeft, fadeRight } = useEdgeFade<HTMLDivElement>();
 
@@ -231,13 +232,16 @@ export default function SearchPanel({
             cancelText="取消"
             okButtonProps={{ danger: true }}
             disabled={!trimmed || visible.length === 0}
-            onConfirm={() =>
-              onReplaceAll(
+            onConfirm={async () => {
+              await onReplaceAll(
                 trimmed,
                 replacement,
                 visible.map((hit) => hit.chapterId),
-              )
-            }
+              );
+              // 正文已经变了：处数、片段、命中章都可能过期。关键词没变，store
+              // 会走缓存直接返回旧结果，所以这里显式作废并立刻按当前筛选重查。
+              rerun();
+            }}
           >
             <Button
               size="small"

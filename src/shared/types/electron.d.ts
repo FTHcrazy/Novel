@@ -63,6 +63,16 @@ export interface NovelSnapshotDTO {
   createdAt: number
 }
 
+/** 全书检索的一条命中（P2-12）：一章一条，已按处数倒序 */
+export interface NovelSearchHitDTO {
+  chapterId: string
+  chapterTitle: string
+  /** 该章命中处数（区分大小写，与编辑器内查找口径一致） */
+  count: number
+  /** 首处命中前后各 24 字的片段（空白已折叠） */
+  snippet: string
+}
+
 export interface NovelNoteDTO {
   id: string
   workId: string
@@ -1225,6 +1235,11 @@ export interface ElectronAPI {
     /** 一键重置为模板书籍（调试）：清空全部 novel_* 表并重新播种，返回摘要 */
     resetTemplate: () => Promise<{ volumes: number; chapters: number; words: number; entities: number }>
     saveChapter: (id: string, content: string, wordCount: number) => Promise<boolean>
+    /**
+     * 全书正文检索（P2-12）：主进程按 SQL 定位命中的章，处数与片段在这里算，
+     * 渲染层不再为了搜索把整本正文拉进内存。结果按处数倒序。
+     */
+    searchBook: (workId: string, keyword: string) => Promise<NovelSearchHitDTO[]>
     listSnapshots: (chapterId: string) => Promise<NovelSnapshotDTO[]>
     /** 手动「存为版本」：正文由渲染层传入（库里的可能落后于 800ms 防抖） */
     createSnapshot: (

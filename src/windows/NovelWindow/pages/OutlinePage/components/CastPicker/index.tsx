@@ -5,7 +5,7 @@
  * 行内右侧提示与设计稿一致：已在（本事件已有）/ N 处（别处出场数）/ 新（从未出场）。
  */
 import { useMemo, useState } from "react";
-import { Input, Popover } from "antd";
+import { Button, Input, Popover } from "antd";
 import type { OutlineCastDTO, OutlineEntityDTO } from "@/shared/types/electron";
 import { ENTITY_TYPE_COLOR } from "../EventCard/constants";
 import "./index.scss";
@@ -91,9 +91,9 @@ export default function CastPicker({
               <div className="ol-pop__empty">没有可添加的实体（先在右侧栏新建）</div>
             )}
             {list.map((entity) => (
-              <button
+              <Button
                 key={entity.id}
-                type="button"
+                type="text"
                 className={`ol-pop__item${had.has(entity.id) ? " is-had" : ""}`}
                 onClick={() => {
                   if (had.has(entity.id)) return;
@@ -105,7 +105,7 @@ export default function CastPicker({
                 <EntityAvatar entity={entity} size={18} />
                 <span className="ol-pop__nm">{entity.name}</span>
                 <span className="ol-pop__had">{hintOf(entity.id)}</span>
-              </button>
+              </Button>
             ))}
           </div>
         </div>

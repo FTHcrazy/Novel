@@ -20,6 +20,10 @@ import { resolve } from "node:path";
 
 const pageScssPath = resolve(__dirname, "index.scss");
 const pageTsx = readFileSync(resolve(__dirname, "NovelPage.tsx"), "utf8");
+const topbarTsx = readFileSync(
+  resolve(__dirname, "components/NovelTopBar/index.tsx"),
+  "utf8",
+);
 const pageScss = readFileSync(pageScssPath, "utf8");
 
 /** 注释里引用了被删代码原文，断言前必须剥掉（否则反向断言必然假红） */
@@ -100,9 +104,14 @@ describe("页内浮层打开时顶栏压在遮罩之上（REQ-053）", () => {
     );
   });
 
-  it("顶栏拿到 onDismissOverlays（点击顶栏 → 先收浮层再执行动作）", () => {
-    expect(stripComments(pageTsx)).toContain(
-      "onDismissOverlays={view.dismissPageOverlays}",
-    );
+  it("顶栏自己消费 dismissPageOverlays（点击顶栏 → 先收浮层再执行动作）", () => {
+    // P2-11 第三刀后顶栏不再经 props 接收（视图态收进 store，组件直接订阅），
+    // 但「浮层让位的语义在 NovelTopBar 的 click 捕获里」这一契约没变：
+    // 组件内必须订阅 store 的 dismissPageOverlays 并真实调用。
+    expect(
+      stripComments(topbarTsx),
+      "顶栏丢了 dismiss 订阅：浮层又要变成要点两次的遮罩",
+    ).toContain("state.dismissPageOverlays");
+    expect(stripComments(topbarTsx)).toContain("dismissPageOverlays();");
   });
 });

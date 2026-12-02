@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource } from "./hooks/novel-page-source";
 
 const read = (relative: string): string =>
   readFileSync(path.resolve(process.cwd(), relative), "utf8").replace(/\r\n/g, "\n");
@@ -29,9 +30,8 @@ function stripComments(source: string): string {
 }
 
 const NOVEL_PAGE = stripComments(read("src/windows/NovelWindow/pages/NovelPage/NovelPage.tsx"));
-const USE_NOVEL_PAGE = stripComments(
-  read("src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts"),
-);
+/** AI 五域已拆成独立 hook（P2-11 第二刀），这里读拼装视图 */
+const USE_NOVEL_PAGE = stripComments(readNovelPageSource());
 const CTX_MENU = stripComments(
   read("src/windows/NovelWindow/pages/NovelPage/components/EntityContextMenu/index.tsx"),
 );

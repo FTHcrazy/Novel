@@ -259,6 +259,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // 批量章节元数据（行囊流水章节列）：id → 标题 + 全书序号，不拉正文
     chaptersMeta: (chapterIds: string[]) =>
       trackedInvoke('novel-chapters-meta', chapterIds) as Promise<Record<string, { title: string; number: number }>>,
+    // 全书检索（P2-12）：正文留在主进程，只回「哪章命中 / 几处 / 片段」，
+    // 不再让渲染层 ensureAllContents 把整本搬进内存
+    searchBook: (workId: string, keyword: string) =>
+      trackedInvoke('novel-search-book', workId, keyword),
     deleteWork: (id: string) =>
       trackedInvoke('novel-work-delete', id) as Promise<boolean>,
     // ── 数据安全（P0）：一键全量备份 / 恢复 + 删除兜底（回收站） ──

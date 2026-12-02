@@ -14,6 +14,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Input, Select, Switch } from "antd";
 import {
+  CloseOutlined,
   DeleteOutlined,
   LeftOutlined,
   PlusOutlined,
@@ -117,6 +118,27 @@ function CommitField({
         onPressEnter={flush}
       />
     </div>
+  );
+}
+
+/**
+ * 整行可点的行按钮（§6.1.2 第 4 条）：
+ * 外壳 `.ol-row` 承载 hover / 选中底色，里面放并列的真按钮 —— 行尾「移除出场」
+ * 不能嵌进整行按钮里（`<button>` 里不许再放 `<button>`，浏览器会拆坏 DOM）。
+ */
+function RowButton({
+  onClick,
+  title,
+  children,
+}: {
+  onClick: () => void;
+  title?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Button type="text" className="ol-row__main" onClick={onClick} title={title}>
+      {children}
+    </Button>
   );
 }
 
@@ -329,14 +351,14 @@ export default function OutlinePanel() {
                 <span className="ol-tag">{inZone ? "位于区域内" : "未包区域"}</span>
               </div>
 
-              <button
-                type="button"
+              <Button
+                type="text"
                 className={`ol-link-btn is-zone${zoneArm === selEvent.id ? " is-arm" : ""}`}
+                icon={<ScanOutlined />}
                 onClick={() => armZone(zoneArm === selEvent.id ? null : selEvent.id)}
               >
-                <ScanOutlined />
                 {zoneArm === selEvent.id ? "再点同线另一事件完成包区" : "包一个区域"}
-              </button>
+              </Button>
 
               <CommitField
                 value={selEvent.body}
@@ -377,9 +399,13 @@ export default function OutlinePanel() {
                     countOf={countOf}
                     onPick={(entityId) => void addCast(selEvent.id, entityId)}
                   >
-                    <button type="button" className="ol-link-btn">
-                      <PlusOutlined /> 添加
-                    </button>
+                    <Button
+                      type="text"
+                      className="ol-link-btn"
+                      icon={<PlusOutlined />}
+                    >
+                      添加
+                    </Button>
                   </CastPicker>
                 </div>
                 <div className="ol-rowlist">
@@ -394,50 +420,44 @@ export default function OutlinePanel() {
                     if (!entity) return null;
                     const floating = floatingKeys.has(`${cast.eventId}-${cast.entityId}`);
                     return (
-                      <button
-                        type="button"
-                        className="ol-row"
-                        key={cast.entityId}
-                        onClick={() => openEntity(entity.id)}
-                        title="看这个角色跨了哪些事件"
-                      >
-                        <EntityAvatar entity={entity} size={18} />
-                        <span className="ol-row__t">
-                          {entity.name}
-                          {floating && <span className="ol-tag is-mini">画布上</span>}
-                        </span>
-                        <span className="ol-row__c">共 {countOf(entity.id)} 处</span>
-                        {/* 移除出场：hover 才露出（和卡片 chip 的 ✕ 同语义），
-                            点它不触发「看要素汇总」 */}
-                        <span
-                          className="ol-row__rm"
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`移除 ${entity.name} 出场`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void removeCast(selEvent.id, entity.id);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key !== "Enter" && e.key !== " ") return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            void removeCast(selEvent.id, entity.id);
-                          }}
+                      <div className="ol-row" key={cast.entityId}>
+                        <RowButton
+                          onClick={() => openEntity(entity.id)}
+                          title="看这个角色跨了哪些事件"
                         >
-                          ✕
-                        </span>
-                        <span className="ol-row__go">›</span>
-                      </button>
+                          <EntityAvatar entity={entity} size={18} />
+                          <span className="ol-row__t">
+                            {entity.name}
+                            {floating && <span className="ol-tag is-mini">画布上</span>}
+                          </span>
+                          <span className="ol-row__c">共 {countOf(entity.id)} 处</span>
+                          <span className="ol-row__go">›</span>
+                        </RowButton>
+                        {/* 移除出场：hover 才露出（和卡片 chip 的 ✕ 同语义），
+                            与整行按钮并列，点它不触发「看要素汇总」 */}
+                        <Button
+                          type="text"
+                          className="ol-row__rm"
+                          icon={<CloseOutlined />}
+                          title="移除这处出场"
+                          aria-label={`移除 ${entity.name} 出场`}
+                          onClick={() => void removeCast(selEvent.id, entity.id)}
+                        />
+                      </div>
                     );
                   })}
                 </div>
               </div>
 
               <div className="ol-panel__actions">
-                <button type="button" className="ol-danger-btn" onClick={confirmDeleteEvent}>
-                  <DeleteOutlined /> 删除事件
-                </button>
+                <Button
+                  type="text"
+                  className="ol-danger-btn"
+                  icon={<DeleteOutlined />}
+                  onClick={confirmDeleteEvent}
+                >
+                  删除事件
+                </Button>
               </div>
             </div>
           ) : (
@@ -453,13 +473,14 @@ export default function OutlinePanel() {
           <>
             {selEntity ? (
               <>
-                <button
-                  type="button"
+                <Button
+                  type="text"
                   className="ol-back"
+                  icon={<LeftOutlined />}
                   onClick={() => selectEntity(null)}
                 >
-                  ‹ 全部实体
-                </button>
+                  全部实体
+                </Button>
                 <div className="ol-sumcard" key={selEntity.id}>
                   <div className="ol-sumcard__top">
                     <span
@@ -549,21 +570,23 @@ export default function OutlinePanel() {
                   {appearances.map((event) => {
                     const laneName = laneById.get(event.laneId ?? "")?.name || "待归类";
                     return (
-                      <button
-                        type="button"
-                        key={event.id}
+                      <div
                         className={`ol-row${selEventId === event.id ? " is-sel" : ""}`}
-                        onClick={() => {
-                          setTab("event");
-                          selectEvent(event.id);
-                        }}
+                        key={event.id}
                       >
-                        <span className="ol-row__t">{event.title || "未命名事件"}</span>
-                        <span className="ol-row__c">
-                          {laneName} 第 {event.slot + 1} 格
-                        </span>
-                        <span className="ol-row__go">›</span>
-                      </button>
+                        <RowButton
+                          onClick={() => {
+                            setTab("event");
+                            selectEvent(event.id);
+                          }}
+                        >
+                          <span className="ol-row__t">{event.title || "未命名事件"}</span>
+                          <span className="ol-row__c">
+                            {laneName} 第 {event.slot + 1} 格
+                          </span>
+                          <span className="ol-row__go">›</span>
+                        </RowButton>
+                      </div>
                     );
                   })}
                 </div>
@@ -576,18 +599,18 @@ export default function OutlinePanel() {
                     <div className="ol-empty">所有实体都已挂到事件上。</div>
                   )}
                   {unusedEntities.map((entity) => (
-                    <button
-                      type="button"
-                      key={entity.id}
+                    <div
                       className={`ol-row is-unused${
                         selEntityId === entity.id ? " is-sel" : ""
                       }`}
-                      onClick={() => selectEntity(entity.id)}
+                      key={entity.id}
                     >
-                      <EntityAvatar entity={entity} size={18} />
-                      <span className="ol-row__t">{entity.name}</span>
-                      <span className="ol-row__c">{ENTITY_TYPE_LABEL[entity.type]}</span>
-                    </button>
+                      <RowButton onClick={() => selectEntity(entity.id)}>
+                        <EntityAvatar entity={entity} size={18} />
+                        <span className="ol-row__t">{entity.name}</span>
+                        <span className="ol-row__c">{ENTITY_TYPE_LABEL[entity.type]}</span>
+                      </RowButton>
+                    </div>
                   ))}
                 </div>
 
@@ -618,13 +641,14 @@ export default function OutlinePanel() {
                   <b>全部实体</b>
                   <span className="ol-sec__n">{entities.length}</span>
                   <span className="ol-sec__sp" />
-                  <button
-                    type="button"
+                  <Button
+                    type="text"
                     className="ol-link-btn"
+                    icon={<PlusOutlined />}
                     onClick={() => setCreating((prev) => !prev)}
                   >
-                    <PlusOutlined /> 新建
-                  </button>
+                    新建
+                  </Button>
                 </div>
 
                 {(creating || entities.length === 0) && (
@@ -673,19 +697,16 @@ export default function OutlinePanel() {
                         {group.rows.map((entity) => {
                           const count = countOf(entity.id);
                           return (
-                            <button
-                              type="button"
-                              key={entity.id}
-                              className="ol-row"
-                              onClick={() => selectEntity(entity.id)}
-                            >
-                              <EntityAvatar entity={entity} size={18} />
-                              <span className="ol-row__t">{entity.name}</span>
-                              <span className="ol-row__c">
-                                {count > 0 ? `${count} 次出场` : "未使用"}
-                              </span>
-                              <span className="ol-row__go">›</span>
-                            </button>
+                            <div className="ol-row" key={entity.id}>
+                              <RowButton onClick={() => selectEntity(entity.id)}>
+                                <EntityAvatar entity={entity} size={18} />
+                                <span className="ol-row__t">{entity.name}</span>
+                                <span className="ol-row__c">
+                                  {count > 0 ? `${count} 次出场` : "未使用"}
+                                </span>
+                                <span className="ol-row__go">›</span>
+                              </RowButton>
+                            </div>
                           );
                         })}
                       </div>

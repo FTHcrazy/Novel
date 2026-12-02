@@ -44,6 +44,7 @@ const serviceMocks = vi.hoisted(() => ({
   fetchConfigMany: vi.fn(),
   fetchNovelBundle: vi.fn(),
   fetchNovelBundleMeta: vi.fn(),
+  fetchSearchBook: vi.fn(async () => []),
   fetchSettingMirror: vi.fn(),
   mergeSettingLevel: vi.fn(),
   openEditorSession: vi.fn(),

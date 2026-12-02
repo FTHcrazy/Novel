@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import NovelTopBar from ".";
 import type { NovelWork } from "../../types";
+import { selectRightDrawer, useNovelViewStore } from "../../store/useNovelViewStore";
+import { useNovelEditorStore } from "../../store/useNovelEditorStore";
 
 /**
  * 顶栏动作图标的层次与开关语义（UI-07 收尾 + REQ-050 修法 ③ + O-02 / O-05）。
@@ -13,6 +15,10 @@ import type { NovelWork } from "../../types";
  * REQ-050：顶栏「本书设定」与「排版与偏好」原本「只开不关」，缺 toggle 语义。
  * O-02（2.57.0）：六颗无文字图标同权平铺 → 收成「布局组 / 阅读+外观组 / ⋯」。
  * 行囊、历史快照、设定中心三个低频入口进溢出菜单，并且**带文字说明**。
+ *
+ * P2-11 第三刀之后，11 个视图开关 props 改成顶栏自己订阅 store（见组件文件头）。
+ * 因此本文件的断言方式从「spy 回调」改成「操作/读取 store」—— 那才是真正的
+ * 事实来源；回调 spy 只能证明「有人接了」，证明不了「状态真的变了」。
  */
 
 const works: NovelWork[] = [
@@ -31,12 +37,6 @@ function buildProps(over: Partial<Parameters<typeof NovelTopBar>[0]> = {}) {
     workMeta: new Map(),
     volumeName: "第一卷",
     chapterName: "第一章",
-    leftOpen: false,
-    rightOpen: false,
-    settingsOpen: false,
-    snapshotOpen: false,
-    settingCenterOpen: false,
-    readMode: false,
     onSelectWork: vi.fn(),
     onCreateWork: vi.fn(() => true),
     onRenameWork: vi.fn(() => true),
@@ -47,12 +47,6 @@ function buildProps(over: Partial<Parameters<typeof NovelTopBar>[0]> = {}) {
     onExportVolume: vi.fn(),
     onExportChapter: vi.fn(),
     onExportDocx: vi.fn(),
-    onToggleLeft: vi.fn(),
-    onToggleRight: vi.fn(),
-    onToggleSettings: vi.fn(),
-    onToggleSettingCenter: vi.fn(),
-    onToggleReadMode: vi.fn(),
-    onToggleHistory: vi.fn(),
     onOpenPack: vi.fn(),
     ...over,
   };
@@ -73,6 +67,26 @@ const openMore = () => {
   fireEvent.click(iconButton("更多入口"));
 };
 
+/** 左右栏默认展开：需要「全收起」的用例先手动合上 */
+const collapseAll = () =>
+  useNovelViewStore.setState({
+    leftOpen: false,
+    rightOpen: false,
+    settingsOpen: false,
+    snapshotOpen: false,
+    settingCenterOpen: false,
+  });
+
+const setReadMode = (next: boolean) =>
+  useNovelEditorStore.setState((state) => ({
+    settings: { ...state.settings, readMode: next },
+  }));
+
+beforeEach(() => {
+  useNovelViewStore.getState().reset();
+  setReadMode(false);
+});
+
 afterEach(() => {
   cleanup();
   document.body.innerHTML = "";
@@ -89,6 +103,7 @@ describe("NovelTopBar：图标层次契约", () => {
   });
 
   it("全部收起时四颗图标都不带 is-on（默认档）", () => {
+    collapseAll();
     setup();
     ICON_LABELS.forEach((label) => {
       expect(iconButton(label).className).not.toContain("is-on");
@@ -96,7 +111,9 @@ describe("NovelTopBar：图标层次契约", () => {
   });
 
   it("开关打开时对应按钮进激活档，且 aria-pressed 跟着状态走", () => {
-    setup({ leftOpen: true, readMode: true, settingsOpen: false });
+    useNovelViewStore.setState({ leftOpen: true, settingsOpen: false });
+    setReadMode(true);
+    setup();
 
     expect(iconButton("章节栏").className).toContain("is-on");
     expect(iconButton("章节栏").getAttribute("aria-pressed")).toBe("true");
@@ -111,15 +128,29 @@ describe("NovelTopBar：图标层次契约", () => {
     expect(iconButton("排版与偏好").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("点击各自只触发自己的回调", () => {
-    const props = setup();
+  it("点击各自只切换自己的状态（不串台）", () => {
+    collapseAll();
+    setup();
     iconButton("章节栏").click();
     iconButton("排版与偏好").click();
     iconButton("阅读模式").click();
-    expect(props.onToggleLeft).toHaveBeenCalledTimes(1);
-    expect(props.onToggleSettings).toHaveBeenCalledTimes(1);
-    expect(props.onToggleReadMode).toHaveBeenCalledTimes(1);
-    expect(props.onToggleRight).not.toHaveBeenCalled();
+
+    const view = useNovelViewStore.getState();
+    expect(view.leftOpen).toBe(true);
+    expect(selectRightDrawer(view)).toBe("settings");
+    expect(useNovelEditorStore.getState().settings.readMode).toBe(true);
+    // 支撑面板没被这次点击带起来
+    expect(view.rightOpen).toBe(false);
+  });
+
+  it("右侧抽屉互斥：开着排版时点快照，只会剩一个", () => {
+    setup();
+    useNovelViewStore.getState().toggleSettings();
+    expect(useNovelViewStore.getState().settingsOpen).toBe(true);
+    useNovelViewStore.getState().toggleSnapshot();
+    const view = useNovelViewStore.getState();
+    expect(view.snapshotOpen).toBe(true);
+    expect(view.settingsOpen).toBe(false);
   });
 });
 
@@ -139,16 +170,17 @@ describe("NovelTopBar：阅读模式可见开关（O-05）", () => {
   });
 
   it("开态补出「读」字标签（一眼能看出现在处于阅读模式）", () => {
-    setup({ readMode: true });
+    setReadMode(true);
+    setup();
     expect(iconButton("阅读模式").textContent).toContain("读");
   });
 
   it("点击即切（是 toggle，不是「只能打开」）", () => {
-    const onToggleReadMode = vi.fn();
-    setup({ onToggleReadMode });
+    setup();
     fireEvent.click(iconButton("阅读模式"));
+    expect(useNovelEditorStore.getState().settings.readMode).toBe(true);
     fireEvent.click(iconButton("阅读模式"));
-    expect(onToggleReadMode).toHaveBeenCalledTimes(2);
+    expect(useNovelEditorStore.getState().settings.readMode).toBe(false);
   });
 });
 
@@ -196,16 +228,14 @@ describe("NovelTopBar：低频入口进溢出菜单（O-02）", () => {
     });
   });
 
-  it("菜单项各自触发自己的回调，且不互相串台", () => {
-    const onToggleSettingCenter = vi.fn();
-    const onToggleHistory = vi.fn();
+  it("菜单项各自切换自己的浮层，且不互相串台", () => {
     const onOpenPack = vi.fn();
-    setup({ onToggleSettingCenter, onToggleHistory, onOpenPack });
+    setup({ onOpenPack });
 
     openMore();
     fireEvent.click(screen.getByText("设定中心", { selector: "b" }));
-    expect(onToggleSettingCenter).toHaveBeenCalledTimes(1);
-    expect(onToggleHistory).not.toHaveBeenCalled();
+    expect(useNovelViewStore.getState().settingCenterOpen).toBe(true);
+    expect(useNovelViewStore.getState().snapshotOpen).toBe(false);
     expect(onOpenPack).not.toHaveBeenCalled();
   });
 
@@ -249,15 +279,24 @@ describe("NovelTopBar：「排版与偏好」语义", () => {
  */
 describe("NovelTopBar：页内浮层让位（REQ-053）", () => {
   it("点常驻图标时先收浮层、再执行动作（同一次点击，两个动作都发生）", () => {
+    collapseAll();
+    useNovelViewStore.setState({ settingCenterOpen: true });
+
+    // 顺序从 store 的变更流里读：两个 action 都落在同一个 store 上，
+    // 只有订阅事件的先后能证明「先收浮层再开左栏」
     const order: string[] = [];
-    const onDismissOverlays = vi.fn(() => order.push("dismiss"));
-    const onToggleLeft = vi.fn(() => order.push("left"));
-    setup({ onDismissOverlays, onToggleLeft });
+    const unsubscribe = useNovelViewStore.subscribe((state, previous) => {
+      if (previous.settingCenterOpen && !state.settingCenterOpen) order.push("dismiss");
+      if (!previous.leftOpen && state.leftOpen) order.push("left");
+    });
+    setup();
 
     iconButton("章节栏").click();
+    unsubscribe();
 
-    expect(onDismissOverlays).toHaveBeenCalledTimes(1);
-    expect(onToggleLeft).toHaveBeenCalledTimes(1);
+    const view = useNovelViewStore.getState();
+    expect(view.settingCenterOpen).toBe(false);
+    expect(view.leftOpen).toBe(true);
     // 顺序不能反：先把浮层收掉（它若还在，会把这次点击的后续动作压在下面）
     expect(order).toEqual(["dismiss", "left"]);
   });
@@ -271,7 +310,7 @@ describe("NovelTopBar：页内浮层让位（REQ-053）", () => {
   });
 
   it("其余常驻图标都不带 data-page-overlay-keep-open", () => {
-    setup({ onDismissOverlays: vi.fn() });
+    setup();
     [...ICON_LABELS, "更多入口"].forEach((label) => {
       expect(iconButton(label).hasAttribute("data-page-overlay-keep-open")).toBe(
         false,
@@ -311,9 +350,8 @@ describe("NovelTopBar：行囊「正在打开」态（REQ-054）", () => {
  * 视觉（淡红底 / 手型）由 `novel-ui-kit.test.ts` 从编译产物断言。
  */
 describe("NovelTopBar：保存失败可点重试（O-08）", () => {
-  it("失败态渲染成按钮（不是纯文字块）", async () => {
-    const store = await import("../../store/useNovelEditorStore");
-    store.useNovelEditorStore.setState({ saveState: "failed" });
+  it("失败态渲染成按钮（不是纯文字块）", () => {
+    useNovelEditorStore.setState({ saveState: "failed" });
     setup();
     const button = screen.getByRole("button", { name: "保存失败，点击重试" });
     expect(button).toBeInTheDocument();

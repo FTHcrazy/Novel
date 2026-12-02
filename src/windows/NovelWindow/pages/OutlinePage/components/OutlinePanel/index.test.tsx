@@ -120,11 +120,12 @@ describe("右栏：事件 tab", () => {
     expect(screen.getByText("2 个出场")).toBeTruthy();
     expect(screen.getByText("出场要素")).toBeTruthy();
 
-    // 出场行：原生 button + 圆头像 + 「共 N 处」+ 尾巴 ›
+    // 出场行：外壳 + 行内真按钮（整行可点 + 行尾移除并列，§6.1.2 第 4 条）
     const rows = document.querySelectorAll(".ol-rowlist .ol-row");
     expect(rows.length).toBe(2);
     const first = rows[0] as HTMLElement;
-    expect(first.tagName).toBe("BUTTON");
+    const main = first.querySelector("button.ol-row__main");
+    expect(main?.tagName).toBe("BUTTON");
     expect(first.querySelector(".ol-av")).not.toBeNull();
     expect(first.textContent).toContain("沈砚");
     expect(first.textContent).toContain("共 2 处");
@@ -133,7 +134,7 @@ describe("右栏：事件 tab", () => {
 
   it("点出场行 = 切到角色汇总并选中该角色", () => {
     renderPanel();
-    const row = document.querySelectorAll<HTMLElement>(".ol-rowlist .ol-row")[0];
+    const row = document.querySelectorAll<HTMLElement>(".ol-rowlist .ol-row__main")[0];
     fireEvent.click(row);
     expect(useOutlineStore.getState().selEntityId).toBe("n1");
     expect(document.querySelector(".ol-sumcard")).not.toBeNull();
@@ -197,7 +198,8 @@ describe("右栏：要素汇总", () => {
     expect(screen.getByText("出现在")).toBeTruthy();
     expect(screen.getByText("没出场的实体")).toBeTruthy();
 
-    fireEvent.click(screen.getByText("‹ 全部实体"));
+    // 返回键已换成组件库按钮（图标 + 文字，antd 会在汉字间插空格）
+    fireEvent.click(screen.getByRole("button", { name: /全\s*部\s*实\s*体/ }));
     expect(useOutlineStore.getState().selEntityId).toBeNull();
     expect(screen.getByText("全部实体")).toBeTruthy();
   });

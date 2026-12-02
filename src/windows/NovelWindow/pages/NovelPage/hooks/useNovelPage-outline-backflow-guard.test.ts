@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource } from "./novel-page-source";
 
 /**
  * 大纲回流接线守卫（R-AI-09 补口）。
@@ -17,7 +18,8 @@ const repoRoot = process.cwd();
 const read = (rel: string): string =>
   readFileSync(path.resolve(repoRoot, rel), "utf8").replace(/\r\n/g, "\n");
 
-const hookSrc = read("src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts");
+/** 摘要域已拆到 `useNovelAiSummary`，这里读拼装视图（断言不绑文件布局） */
+const hookSrc = readNovelPageSource();
 const pageSrc = read("src/windows/NovelWindow/pages/NovelPage/NovelPage.tsx");
 const previewSrc = read(
   "src/windows/NovelWindow/pages/NovelPage/components/SummaryPreview/index.tsx",

@@ -6,13 +6,12 @@ import { Virtuoso } from "react-virtuoso";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { fuzzyMatch, formatThousands, padIndex } from "../../novel-utils";
 import type { NovelChapter } from "../../types";
+import { useNovelViewStore } from "../../store/useNovelViewStore";
 import "./index.scss";
 
 interface ChapterJumpPaletteProps {
-  open: boolean;
   chapters: NovelChapter[];
   onSelect: (chapterId: string) => void;
-  onClose: () => void;
 }
 
 /**
@@ -23,11 +22,15 @@ interface ChapterJumpPaletteProps {
  * 结果列表用 Virtuoso 虚拟化：全书章节可能是上千行，空查询时不允许全量挂载。
  */
 export default function ChapterJumpPalette({
-  open,
   chapters,
   onSelect,
-  onClose,
 }: ChapterJumpPaletteProps) {
+  /**
+   * 开合从视图 store 读（P2-11 第三刀）：Ctrl+P 的入口按钮在页面层，
+   * 但「开没开」只影响这个浮层自己 —— 原来由页面根传 open + onClose。
+   */
+  const open = useNovelViewStore((state) => state.jumpOpen);
+  const onClose = useNovelViewStore((state) => state.closeJump);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<InputRef | null>(null);

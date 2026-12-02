@@ -13,18 +13,14 @@
  * ⚠️ 断言一律用正则：格式化会把属性 / 调用拆成多行，`toContain` 一段跨行文本
  * 会假红（见 AGENTS 的「源码型守卫禁断死一行」）。
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource } from "./novel-page-source";
 
-/** 源码是 CRLF：跨行正则里写 `\n` 会全部失配，统一折叠成 LF 再断言 */
-const SRC = readFileSync(
-  path.resolve(
-    process.cwd(),
-    "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts",
-  ),
-  "utf8",
-).replace(/\r\n/g, "\n");
+/**
+ * 源码视图（抽取域已拆到 `useNovelAiExtract`）。
+ * 拼接后的换行统一折叠成 LF：跨行正则里写 `\n` 才不会被 CRLF 打空。
+ */
+const SRC = readNovelPageSource().replace(/\r\n/g, "\n");
 
 /** 取一段函数体：从 start 到下一个 end 标记之前 */
 function slice(start: string, end: string): string {

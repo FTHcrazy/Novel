@@ -19,14 +19,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource, sliceHookBody } from "./novel-page-source";
 
-const USE_NOVEL_PAGE = readFileSync(
-  path.resolve(
-    process.cwd(),
-    "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts",
-  ),
-  "utf8",
-);
+/** 范围链路已拆到 `useNovelAiPayload` + 摘要 / 抽取 / 救援三域，读拼装视图 */
+const USE_NOVEL_PAGE = readNovelPageSource();
 const NOVEL_PAGE = readFileSync(
   path.resolve(process.cwd(), "src/windows/NovelWindow/pages/NovelPage/NovelPage.tsx"),
   "utf8",
@@ -131,9 +127,10 @@ describe("卡文救援的 L3 范围同样约束发送内容（守卫）", () => 
 
   it("授权取消 / 生成时序：确认只开总开关，取消要记一次 cancel", () => {
     // 确认分支里不许再调一次 generate（浮层会在 availability 变 ready 时自己发）
-    const confirmAt = USE_NOVEL_PAGE.indexOf("handleRescueConsentConfirm");
-    expect(confirmAt).toBeGreaterThan(-1);
-    const block = USE_NOVEL_PAGE.slice(confirmAt, confirmAt + 700);
+    // ⚠️ 用函数体而不是「从某个名字往后切 700 字」：页面层现在还有一处同名的
+    // 解构赋值（`handleRescueConsentConfirm,` 在组合块的解构列表里），按名字找
+    // 首处会落在解构上，切出来的是相邻的卷管理代码。
+    const block = sliceHookBody(USE_NOVEL_PAGE, "handleRescueConsentConfirm");
     expect(block).toContain("enableL3()");
     expect(block).not.toContain("generateRescue");
     expect(USE_NOVEL_PAGE).toMatch(

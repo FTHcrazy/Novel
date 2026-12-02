@@ -206,21 +206,10 @@ export function calcGoalProgress(todayTotal: number, goal: number): number {
 }
 
 /**
- * 子串出现次数（P-11 改名同步的统计口）。
- *
- * 用 indexOf 循环而不是 `split(needle).length - 1`：后者会为每章分配一个
- * 全章大小的数组，长篇改名一次就是几百 MB 的临时分配。
+ * 子串出现次数与检索片段：实现在 shared（P2-12 起主进程也要算同一套，
+ * 两个进程各写一份必然漂移），这里原样转出，调用方不用改 import。
  */
-export function countTextOccurrences(text: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
-  let at = text.indexOf(needle);
-  while (at !== -1) {
-    count += 1;
-    at = text.indexOf(needle, at + needle.length);
-  }
-  return count;
-}
+export { buildSearchSnippet, countTextOccurrences } from "@/shared/novel/search-text";
 
 /**
  * 全量替换子串，返回新文本与替换处数（P-11）。
@@ -281,25 +270,6 @@ export function truncate(text: string, max: number): string {
   const chars = Array.from(text);
   if (chars.length <= max) return text;
   return `${chars.slice(0, max).join("")}…`;
-}
-
-/** 抽取命中词附近的片段，避免整章塞进检索结果 */
-export function buildSearchSnippet(
-  content: string,
-  keyword: string,
-  radius = 24,
-): string {
-  if (!keyword) return truncate(content.replace(/\s+/g, " "), radius * 2);
-
-  const plain = content.replace(/\s+/g, " ");
-  const index = plain.toLowerCase().indexOf(keyword.toLowerCase());
-  if (index === -1) return truncate(plain, radius * 2);
-
-  const start = Math.max(0, index - radius);
-  const end = Math.min(plain.length, index + keyword.length + radius);
-  const prefix = start > 0 ? "…" : "";
-  const suffix = end < plain.length ? "…" : "";
-  return `${prefix}${plain.slice(start, end)}${suffix}`;
 }
 
 /**

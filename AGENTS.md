@@ -29,6 +29,7 @@
 | 14 | 浮层要避开 34px 拖动带（`-webkit-app-region: drag`），并补进 no-drag 组与守卫 | §6.1.2 |
 | 15 | **状态库只用 Zustand**：跨组件共享、或业务复杂到多 `effect` 依赖产生闭包陷阱时**优先建 store**；但**一个功能模块一个独立 store，禁止大而全 store** | §2.2.1.1、§6.2 |
 | 16 | 窗口 / 特性裁剪只有一个入口：`src/shared/feature-registry.ts` 注册表；**禁止**再引入版本号 / 形态名式裁剪 | §6.9 |
+| 17 | **单源文件 ≤1000 行**，拆出的领域文件 ≤600 行；超限先拆域再写码（守卫钉死，只降不升） | §6.2.2 |
 
 ---
 
@@ -198,7 +199,8 @@ src/windows/XxxWindow/
 - 功能面板只 import `shared/ai/`，不直接碰 `window.electronAPI.ai`。
 - AI 服务层**不 import novel 任何模块**：上下文由调用方以纯字符串传入。
 - AI 服务层**不碰 Key、不发 HTTP、不读 ai.db**：网络请求永远在主进程 `ai-handlers`（对 §8.7「主进程不代理 HTTP」的刻意豁免：凭据安全 + 端点无法枚举 + 长时流式）。
-- **编辑器不感知 AI**：`EditorPane` 只暴露中性命令式 API（`insertText` / `appendText` / `replaceAll` / `replaceRange`），AI 编排留在编辑器之外的入口与 `useNovelPage`，内核里不得出现「润色 / 起名」等字样。
+- **编辑器不感知 AI**：`EditorPane` 只暴露中性命令式 API（`insertText` / `appendText` / `replaceAll` / `replaceRange`），AI 编排留在编辑器之外的入口与 `useNovelPage`（AI 五域已拆到 `hooks/useNovelAi*`，组合层只负责接线），内核里不得出现「润色 / 起名」等字样。
+- **源码型守卫读「拼装视图」**：AI 五域拆成多个文件后，`useNovelPage*.test.ts` 里的 `expect(SRC).toContain(...)` 一律改读 `hooks/novel-page-source.ts` 的 `readNovelPageSource()`（按声明顺序拼回一份源码）。新增 AI 域文件必须加进 `USE_NOVEL_PAGE_PARTS`，否则相关断言会静默落空；取函数体用 `sliceHookBody()`，别用固定宽度切（会跨文件捞到别的域的内容，把反向断言做成假红/假绿）。
 
 #### 2.2.3 页面模块（`windows/NovelWindow/pages/`）
 
@@ -533,6 +535,18 @@ Lottie：首选「哨兵色占位 → 运行时替换为 `--app-*` 并监听 `da
 
 **落地示例**：NovelPage —— `useNovelData` / `useNovelEditorState` / `useNovelPage` 三层，`ChapterTree` 管树与拖拽、`EditorPane` 只管码字、`SupportPanel` 管大纲 / 要素 / 灵感 / 检索，标题截断配置在 `novel-config.ts`。MapWindow —— `store/` 存快照与文档状态，`useMapEditorState` 持草稿与弹窗，`useMapViewState` 管 LOD 与视口，`useMapEditor` 是组合层；`MapCanvas/index.tsx` 保持单体（41 个 effect 的场景图 ref 由初始化 effect 的清理段跨组共享，渲染栈守卫以它为唯一实现），拆分须先同步重构守卫与 ref 所有权；边界与行数上限由 `map-layer-guard.test.ts` 守卫。
 
+### 6.2.2 文件体量与拆分（强制）
+
+**行数上限**：单源文件 **≤1000 行**；从巨型文件拆出的领域文件 **≤600 行**。上限由守卫测试钉死（NovelPage 见 `novel-page-size-guard.test.ts`，MapWindow 见 `map-layer-guard.test.ts`）：拆完一块就把对应数字改成新行数 —— **只许降、不许升**，为过测试而调高天花板等于拆掉闸门。有守卫覆盖的文件在超限前就要拆；新增大文件应同步登记进守卫清单。
+
+**拆分原则**（按顺序判）：
+
+1. **按功能域拆，不按行数机械切**：一个域 = 一组共享同一批 state 与落库形态的操作（如 NovelPage 的作品 / 卷 / 章 / 要素 / 速记大纲 / 快照 / 检索七域），宁可域文件到 600 行也不把两类落库形态混进一个文件。
+2. **单一真相不复制**：数据层拆分用「`bundle` 等 state 留在数据层 + 域 hook 依赖注入 setter 与派生只读视图」的形态（`useNovel*Actions(deps)`），域文件只搬逻辑；**禁止**为拆分复制第二份 state。
+3. **派生与判定住在一起**：并发序号 / 跨章校验这类判据必须与它们保护的 state 同文件（如快照的 `snapshotSeqRef`），拆开任何一边判据都会失守。
+4. **视图态进 store，不走 props 链**：弹窗开关、抽屉互斥、tab 选中这类展示态归模块级 store（§6.2），相关组件自行订阅；父组件不集中读取再逐层透传，同一真相（如 `selectRightDrawer` 派生器）只允许一个产地。
+5. **组合层只接线**：`useXxxData` / `useXxxPage` 拆分后保留「组合 + return 形状不变」的契约，消费方零改动；反向断言（组合层不得出现域实现细节）随守卫补齐。
+
 ### 6.3 IPC
 
 **新增通道三步**：① `electron/handlers/<域>/xxx-handlers.ts` 里 `registerXxxHandlers()` 内 `ipcMain.handle()`（`main.ts` 只调注册函数）；② `preload.ts` 暴露到 `window.electronAPI`；③ `src/shared/types/electron.d.ts` 更新类型。
@@ -672,7 +686,7 @@ pnpm test                                       # 全量（仅 B 类越界 / 交
 
 ### 6.8 打包与依赖归位
 
-**判断 `dependencies` / `devDependencies` 的唯一标准是「主进程运行时是否 `require` 它」。** 渲染层依赖即使被 import 也是 `devDependencies` —— Vite 会打进 `dist`，写进 `dependencies` 只会让 electron-builder 把整棵树再塞进 asar 一遍（曾因此让 asar 胖 5 倍）。当前 production `dependencies` 只允许：`better-sqlite3` / `docx` / `jszip` / `mammoth`。
+**判断 `dependencies` / `devDependencies` 的唯一标准是「主进程运行时是否 `require` 它」。** 渲染层依赖即使被 import 也是 `devDependencies` —— Vite 会打进 `dist`，写进 `dependencies` 只会让 electron-builder 把整棵树再塞进 asar 一遍（曾因此让 asar 胖 5 倍）。当前 production `dependencies` 只允许：`better-sqlite3` / `jszip` / `mammoth`（`docx` 已于 2.3.0 下线：导 Word 改手写最小 OOXML，包留着只会白占 asar）。
 
 1. **新的主进程 Node 依赖必须同时出现在两处**：`vite.config.ts` 的 electron `external` 与 `package.json` 的 `dependencies`。只加 external → 打包后 `Cannot find module`；只声明不加 external → 体积翻倍甚至因 pnpm 非扁平结构构建失败。
 2. **原生模块的 `asarUnpack` 精确到 `.node`**，禁止 `node_modules/**/*.node` 整包外置（会触发 smartUnpack 把整个包含 `deps/sqlite3.c` 一起外置）。**改任何打包配置后必须跑 `pnpm analyze:asar` 并把分区数据贴进 CHANGELOG 留痕。**

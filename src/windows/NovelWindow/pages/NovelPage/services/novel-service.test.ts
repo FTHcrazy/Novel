@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { searchAcrossBook } from "./novel-service";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchSearchBook, searchAcrossBook } from "./novel-service";
 import type { NovelChapter } from "../types";
 
 /**
@@ -61,5 +61,42 @@ describe("searchAcrossBook —— 全书检索", () => {
       chapter("c1", "他感受到一阵灵潮涌动，山门随之震动"),
     ]);
     expect(hits[0].snippet).toContain("灵潮");
+  });
+});
+
+/**
+ * P2-12：全书检索下推主进程。这里只钉转发契约 —— 空输入不发 IPC、
+ * 关键词 trim 后再传、主进程给的命中要补上 UI 当 key 用的 `id`。
+ */
+describe("fetchSearchBook —— 检索下推主进程（P2-12）", () => {
+  const searchBook = vi.fn(async () => [
+    { chapterId: "c2", chapterTitle: "第二章", count: 3, snippet: "…青梧…" },
+    { chapterId: "c1", chapterTitle: "第一章", count: 1, snippet: "…青梧…" },
+  ]);
+
+  function stubApi(): void {
+    vi.stubGlobal("electronAPI", { novel: { searchBook } });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    searchBook.mockClear();
+  });
+
+  it("空关键词 / 空作品不发 IPC（省一次全书扫描）", async () => {
+    stubApi();
+    await expect(fetchSearchBook("w1", "   ")).resolves.toEqual([]);
+    await expect(fetchSearchBook("", "青梧")).resolves.toEqual([]);
+    expect(searchBook).not.toHaveBeenCalled();
+  });
+
+  it("关键词两端空白 trim 后再下发，命中补上 id 并保留主进程给的顺序", async () => {
+    stubApi();
+    const hits = await fetchSearchBook("w1", "  青梧  ");
+    expect(searchBook).toHaveBeenCalledWith("w1", "青梧");
+    expect(hits).toEqual([
+      { id: "c2-青梧", chapterId: "c2", chapterTitle: "第二章", count: 3, snippet: "…青梧…" },
+      { id: "c1-青梧", chapterId: "c1", chapterTitle: "第一章", count: 1, snippet: "…青梧…" },
+    ]);
   });
 });

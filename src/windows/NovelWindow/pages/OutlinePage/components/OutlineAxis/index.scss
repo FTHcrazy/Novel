@@ -1,7 +1,12 @@
 /**
  * 时间轴画布样式（v9 原型 .axis/.lane/.tstrip/.v-era/.band/.free-layer 同源还原）
  * 颜色只写 var(--app-*)；时间线带 = 主色明度阶 + 顶部高光 + 底部内阴影。
+ *
+ * 画布上的按钮（右键菜单 / 区域样式浮层 / 断口 / 浮卡 / 空态 CTA）全部由 antd
+ * `Button` 承载，外观走清零点 mixin + 组件级变量，不写 :hover 属性规则。
  */
+@use "../../../../../../shared/styles/widget" as widget;
+
 .ol-axis {
   flex: 1;
   min-width: 0;
@@ -768,35 +773,36 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
   }
 
   /* 设计稿：默认 display:none，hover 浮卡才展开（不占位、卡片宽度随之收放） */
-  &__btn {
+  &__btn.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-button-padding-inline: 0;
+    --ant-button-content-font-size: 12px;
+    --ant-border-radius: 50%;
+    --ant-button-default-bg: transparent;
+    --ant-button-default-hover-bg: var(--app-surface-hover);
+    --ant-button-default-active-bg: var(--app-surface-hover);
+    --ant-button-default-color: var(--app-text-muted);
+    --ant-button-default-hover-color: var(--app-text);
+    --ant-button-default-active-color: var(--app-text);
+    --ant-button-default-shadow: none;
+
     width: 17px;
     height: 17px;
-    border-radius: 50%;
     display: none;
     align-items: center;
     justify-content: center;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    font-size: 12px;
-    line-height: 1;
-    color: var(--app-text-muted);
     flex: 0 0 auto;
-    cursor: pointer;
 
-    &:hover {
-      background: var(--app-surface-hover);
-      color: var(--app-text);
-    }
-
-    &.is-del:hover {
-      background: var(--app-error-weak);
-      color: var(--app-error);
+    &.is-del {
+      --ant-button-default-hover-bg: var(--app-error-weak);
+      --ant-button-default-active-bg: var(--app-error-weak);
+      --ant-button-default-hover-color: var(--app-error);
+      --ant-button-default-active-color: var(--app-error);
     }
   }
 
-  &:hover &__btn {
-    display: flex;
+  &:hover &__btn.ant-btn {
+    display: inline-flex;
   }
 }
 
@@ -845,25 +851,37 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
   }
 
   /* 空态 CTA：容器 pointer-events none，按钮自己放行 */
-  &-cta {
+  &-cta.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 30px;
+    --ant-button-padding-inline: 14px;
+    --ant-button-content-font-size: 13px;
+    --ant-border-radius: var(--app-radius-pill, 999px);
+    --ant-line-width: 1px;
+    --ant-button-default-bg: var(--app-primary-weak);
+    --ant-button-default-color: var(--app-primary-strong);
+    --ant-button-default-border-color: var(--app-primary);
+    --ant-button-default-hover-bg: color-mix(
+      in srgb,
+      var(--app-primary) 18%,
+      transparent
+    );
+    --ant-button-default-hover-color: var(--app-primary-strong);
+    --ant-button-default-hover-border-color: var(--app-primary);
+    --ant-button-default-active-bg: color-mix(
+      in srgb,
+      var(--app-primary) 24%,
+      transparent
+    );
+    --ant-button-default-active-color: var(--app-primary-strong);
+    --ant-button-default-active-border-color: var(--app-primary);
+    --ant-button-default-shadow: none;
+
     pointer-events: auto;
     margin-top: 12px;
-    height: 30px;
-    padding: 0 14px;
-    border: 1px solid var(--app-primary);
-    border-radius: var(--app-radius-pill, 999px);
-    background: var(--app-primary-weak);
-    color: var(--app-primary-strong);
-    font-size: 13px;
-    cursor: pointer;
-    transition:
-      background var(--app-t-fast) var(--app-ease-standard),
-      box-shadow var(--app-t-fast) var(--app-ease-standard);
-
-    &:hover {
-      background: color-mix(in srgb, var(--app-primary) 18%, transparent);
-      box-shadow: var(--app-shadow-card);
-    }
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 }
 
@@ -894,21 +912,32 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
     white-space: nowrap;
   }
 
-  &__btn {
-    height: 24px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 999px;
-    background: var(--app-primary-weak);
-    color: var(--app-primary-strong);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background var(--app-t-fast) var(--app-ease-standard);
+  &__btn.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 24px;
+    --ant-button-padding-inline: 10px;
+    --ant-button-content-font-size: 12px;
+    --ant-button-font-weight: 600;
+    --ant-border-radius: 999px;
+    --ant-button-default-bg: var(--app-primary-weak);
+    --ant-button-default-color: var(--app-primary-strong);
+    --ant-button-default-hover-bg: color-mix(
+      in srgb,
+      var(--app-primary) 22%,
+      transparent
+    );
+    --ant-button-default-hover-color: var(--app-primary-strong);
+    --ant-button-default-active-bg: color-mix(
+      in srgb,
+      var(--app-primary) 26%,
+      transparent
+    );
+    --ant-button-default-active-color: var(--app-primary-strong);
+    --ant-button-default-shadow: none;
 
-    &:hover {
-      background: color-mix(in srgb, var(--app-primary) 22%, transparent);
-    }
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 }
 
@@ -976,30 +1005,32 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
 }
 
 /* 推进链断口：双击接回（§8.3 / FR-12） */
-.ol-break {
+.ol-break.ant-btn {
+  @include widget.ant-button-reset;
+  --ant-button-padding-inline: 0;
+  --ant-button-content-font-size: 12px;
+  --ant-border-radius: 50%;
+  --ant-line-width: 1px;
+  --ant-line-type: dashed;
+  --ant-button-default-bg: var(--app-surface-elevated);
+  --ant-button-default-color: var(--app-text-muted);
+  --ant-button-default-border-color: var(--app-outline-card-border);
+  --ant-button-default-hover-bg: var(--app-surface-elevated);
+  --ant-button-default-hover-color: var(--app-primary);
+  --ant-button-default-hover-border-color: var(--app-primary);
+  --ant-button-default-active-bg: var(--app-surface-elevated);
+  --ant-button-default-active-color: var(--app-primary);
+  --ant-button-default-active-border-color: var(--app-primary);
+  --ant-button-default-shadow: none;
+
   position: absolute;
   z-index: 3;
   width: 18px;
   height: 18px;
-  padding: 0;
-  border: 1px dashed var(--app-outline-card-border);
-  border-radius: 50%;
-  background: var(--app-surface-elevated);
-  color: var(--app-text-muted);
-  font-size: 12px;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition:
-    border-color var(--app-t-fast) var(--app-ease-standard),
-    color var(--app-t-fast) var(--app-ease-standard);
-
-  &:hover {
-    border-color: var(--app-primary);
-    color: var(--app-primary);
-  }
 }
 
 /* 纵向区域标签：框右缘外侧放不下时改挂框顶上方（同横向），不塞进框内压卡片。
@@ -1049,35 +1080,34 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
   border-radius: 10px;
   box-shadow: var(--app-shadow-pop);
 
-  &__item {
+  &__item.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 30px;
+    --ant-button-padding-inline: 10px;
+    --ant-button-content-font-size: 13px;
+    --ant-button-font-weight: 400;
+    --ant-border-radius: 6px;
+    --ant-button-default-bg: transparent;
+    --ant-button-default-color: var(--app-text-secondary);
+    --ant-button-default-hover-bg: var(--app-surface-hover);
+    --ant-button-default-hover-color: var(--app-text);
+    --ant-button-default-active-bg: var(--app-surface-hover);
+    --ant-button-default-active-color: var(--app-text);
+    --ant-button-default-shadow: none;
+
     display: flex;
     align-items: center;
     gap: 8px;
+    justify-content: normal;
     width: 100%;
-    height: 30px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    font-size: 13px;
-    color: var(--app-text-secondary);
     text-align: left;
-    cursor: pointer;
-    transition:
-      background var(--app-t-fast) var(--app-ease-standard),
-      color var(--app-t-fast) var(--app-ease-standard);
-
-    &:hover {
-      background: var(--app-surface-hover);
-      color: var(--app-text);
-    }
 
     &.is-danger {
-      color: var(--app-error);
-
-      &:hover {
-        background: var(--app-error-weak);
-      }
+      --ant-button-default-color: var(--app-error);
+      --ant-button-default-hover-color: var(--app-error);
+      --ant-button-default-hover-bg: var(--app-error-weak);
+      --ant-button-default-active-bg: var(--app-error-weak);
+      --ant-button-default-active-color: var(--app-error);
     }
   }
 
@@ -1114,29 +1144,39 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
     }
   }
 
-  &__opt {
-    height: 26px;
-    padding: 0 8px;
-    border: 1px solid var(--app-border);
-    border-radius: 6px;
-    background: var(--app-surface);
-    font-size: 12px;
-    color: var(--app-text-secondary);
-    cursor: pointer;
-    transition:
-      background var(--app-t-fast) var(--app-ease-standard),
-      color var(--app-t-fast) var(--app-ease-standard),
-      border-color var(--app-t-fast) var(--app-ease-standard);
+  &__opt.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 26px;
+    --ant-button-padding-inline: 8px;
+    --ant-button-content-font-size: 12px;
+    --ant-button-font-weight: 400;
+    --ant-border-radius: 6px;
+    --ant-line-width: 1px;
+    --ant-button-default-bg: var(--app-surface);
+    --ant-button-default-color: var(--app-text-secondary);
+    --ant-button-default-border-color: var(--app-border);
+    --ant-button-default-hover-bg: var(--app-surface-hover);
+    --ant-button-default-hover-color: var(--app-text);
+    --ant-button-default-hover-border-color: var(--app-border);
+    --ant-button-default-active-bg: var(--app-surface-hover);
+    --ant-button-default-active-color: var(--app-text);
+    --ant-button-default-active-border-color: var(--app-border);
+    --ant-button-default-shadow: none;
 
-    &:hover {
-      background: var(--app-surface-hover);
-      color: var(--app-text);
-    }
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 
     &.is-on {
-      border-color: var(--app-primary);
-      background: var(--app-primary-weak);
-      color: var(--app-primary-strong);
+      --ant-button-default-bg: var(--app-primary-weak);
+      --ant-button-default-color: var(--app-primary-strong);
+      --ant-button-default-border-color: var(--app-primary);
+      --ant-button-default-hover-bg: var(--app-primary-weak);
+      --ant-button-default-hover-color: var(--app-primary-strong);
+      --ant-button-default-hover-border-color: var(--app-primary);
+      --ant-button-default-active-bg: var(--app-primary-weak);
+      --ant-button-default-active-color: var(--app-primary-strong);
+      --ant-button-default-active-border-color: var(--app-primary);
       font-weight: 600;
     }
   }
@@ -1153,19 +1193,23 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
     }
   }
 
-  &__del {
-    width: 100%;
-    height: 28px;
-    margin-top: 2px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    font-size: 13px;
-    color: var(--app-error);
-    cursor: pointer;
+  &__del.ant-btn {
+    @include widget.ant-button-reset;
+    --ant-control-height: 28px;
+    --ant-button-content-font-size: 13px;
+    --ant-border-radius: 6px;
+    --ant-button-default-bg: transparent;
+    --ant-button-default-color: var(--app-error);
+    --ant-button-default-hover-bg: var(--app-error-weak);
+    --ant-button-default-hover-color: var(--app-error);
+    --ant-button-default-active-bg: var(--app-error-weak);
+    --ant-button-default-active-color: var(--app-error);
+    --ant-button-default-shadow: none;
 
-    &:hover {
-      background: var(--app-error-weak);
-    }
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    margin-top: 2px;
   }
 }

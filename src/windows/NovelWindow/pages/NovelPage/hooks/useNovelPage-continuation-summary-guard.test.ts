@@ -13,17 +13,11 @@
  * 为什么用源码断言：`runContinuation` 依赖编辑器实例，纯单元测代价高；
  * 模板层的行为（前文长则丢弃摘要）已由 `prompt.test.ts` 正面覆盖，这里只钉接线。
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource, sliceHookBody } from "./novel-page-source";
 
-const USE_NOVEL_PAGE = readFileSync(
-  path.resolve(
-    process.cwd(),
-    "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts",
-  ),
-  "utf8",
-).replace(/\r\n/g, "\n");
+/** 源码视图（续写域已拆到 `useNovelAiContinuation`），换行折叠成 LF 再断言 */
+const USE_NOVEL_PAGE = readNovelPageSource().replace(/\r\n/g, "\n");
 
 /**
  * 去掉行注释后的代码：注释里**允许**提到阈值常量名（那是给人看的指路牌），
@@ -31,13 +25,14 @@ const USE_NOVEL_PAGE = readFileSync(
  */
 const CODE_ONLY = USE_NOVEL_PAGE.replace(/\/\/[^\n]*/g, "");
 
-/** 只截 `runContinuation` 那一段，避免被同文件其它 aiSummary / groups 用法假命中 */
-const runContinuationBody = ((): string => {
-  const start = USE_NOVEL_PAGE.indexOf("const runContinuation = useCallback(");
-  if (start < 0) return "";
-  const end = USE_NOVEL_PAGE.indexOf("const handleContinuationConfirm", start);
-  return USE_NOVEL_PAGE.slice(start, end > start ? end : start + 6000);
-})();
+/**
+ * 只截 `runContinuation` 那一段，避免被同文件其它 aiSummary / groups 用法假命中。
+ *
+ * ⚠️ 必须按「下一个顶层声明」收口，不能给固定宽度：拼接视图里紧随其后的是
+ * 摘要域，一个 6000 字的窗口会把 `outlineNote` 之类的字样捞进来，让
+ * 「不拿大纲梗概冒充摘要」这条反向断言变成假红。
+ */
+const runContinuationBody = sliceHookBody(USE_NOVEL_PAGE, "runContinuation");
 
 describe("续写复用上一章摘要（跨功能复利守卫）", () => {
   it("runContinuation 取的是上一章的 aiSummary", () => {

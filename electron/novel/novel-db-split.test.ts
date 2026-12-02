@@ -125,6 +125,31 @@ describe("novel handlers 只写 novel.db（守卫）", () => {
   });
 });
 
+describe("快照正文压缩（P2-13 守卫）", () => {
+  it("建表就带 codec 列，默认 plain（给成 deflate 会把历史快照当压缩数据解压）", () => {
+    expect(NOVEL_DB).toContain("codec TEXT NOT NULL DEFAULT 'plain'");
+  });
+
+  it("老库走增量迁移，且与新库同一默认值", () => {
+    expect(NOVEL_DB).toContain(
+      "ALTER TABLE novel_snapshots ADD COLUMN codec TEXT NOT NULL DEFAULT 'plain'",
+    );
+  });
+
+  it("两条快照写入路径都带 codec（漏一条就是 BLOB 当 TEXT 读）", () => {
+    const inserts = NOVEL_HANDLERS.match(
+      /INSERT INTO novel_snapshots \([^)]*codec[^)]*\)/g,
+    );
+    expect(inserts?.length).toBe(2);
+    // 写入必须用 encodeSnapshotContent 的成对结果，别自己再 deflate 一遍
+    expect(NOVEL_HANDLERS.match(/encodeSnapshotContent\(content\)/g)?.length).toBe(2);
+  });
+
+  it("读路径统一走 decodeSnapshotContent", () => {
+    expect(NOVEL_HANDLERS).toContain("decodeSnapshotContent(");
+  });
+});
+
 describe("行囊级联清单不漏表（守卫）", () => {
   /** 截取 novel-handlers 里 PACK_CHILD_TABLES 数组的内容 */
   function packChildTables(): string {

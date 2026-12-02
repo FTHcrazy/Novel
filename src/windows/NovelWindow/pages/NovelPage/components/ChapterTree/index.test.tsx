@@ -73,7 +73,6 @@ const groups: ChapterGroup[] = [
 ];
 
 const baseProps = {
-  collapsed: false,
   groups,
   chapterNumbers: new Map(groups.flatMap((g) => g.chapters).map((c, i) => [c.id, i + 1])),
   numberStyle: "arabic" as const,
@@ -124,7 +123,8 @@ describe("ChapterTree 激活章自动滚动（跳转正文时左栏定位）", (
     const { rerender } = render(<ChapterTree {...baseProps} activeChapterId="c3" />);
     scrollToIndex.mockClear();
 
-    rerender(<ChapterTree {...baseProps} activeChapterId="c3" collapsed />);
+    // 折叠与否不影响滚动判据（读 store，默认展开）
+    rerender(<ChapterTree {...baseProps} activeChapterId="c3" />);
     expect(scrollToIndex).not.toHaveBeenCalled();
   });
 

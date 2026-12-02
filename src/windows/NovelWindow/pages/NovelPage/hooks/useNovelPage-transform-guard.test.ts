@@ -14,17 +14,11 @@
  * 「按语义成立」而不是「按某一行字面量成立」—— 变量名与三元写法可以变，
  * 「子类型必须拼进去 / 模板必须走 registry / 润色不许混成 transform」不许变。
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readNovelPageSource } from "./novel-page-source";
 
-const USE_NOVEL_PAGE = readFileSync(
-  path.resolve(
-    process.cwd(),
-    "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPage.ts",
-  ),
-  "utf8",
-);
+/** 源码视图：润色 / 续写已拆到 `useNovelAiPolish` / `useNovelAiContinuation` */
+const USE_NOVEL_PAGE = readNovelPageSource();
 
 describe("文本变换 intent 子类型（B2 守卫）", () => {
   it("intent 用 transform:${sub} 动态拼接，不写死单一 transform 字面量", () => {

@@ -28,6 +28,17 @@ import {
 } from "../../novel/novel-db";
 import { buildNovelTemplateBook } from "../../novel/novel-template";
 import {
+  decodeSnapshotContent,
+  encodeSnapshotContent,
+} from "../../novel/novel-snapshot-codec";
+import {
+  buildSearchSnippet,
+  countTextOccurrences,
+} from "../../../src/shared/novel/search-text";
+// 检索命中 DTO 与渲染层共用同一份契约（electron.d.ts 已显式 export），
+// 这里只借类型，运行时不会把 .d.ts 打进主进程 bundle。
+import type { NovelSearchHitDTO } from "../../../src/shared/types/electron";
+import {
   broadcastEntitiesChanged,
   broadcastLinksChanged,
   workIdOfEntity,
@@ -73,7 +84,9 @@ interface NovelChapterRow {
 interface NovelSnapshotRow {
   id: string;
   chapter_id: string;
-  content: string;
+  /** plain 时是 TEXT，deflate 时是 BLOB —— 一律经 decodeSnapshotContent 读取 */
+  content: string | Buffer;
+  codec?: string | null;
   word_count: number;
   delta_words: number;
   /** 'auto' = 保存链路自动留的；'manual' = 作者「存为版本」 */
@@ -539,6 +552,15 @@ function toLinkDto(row: NovelLinkRow): NovelLinkDto {
 const RECOVERY_SNAPSHOT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * 崩溃恢复最多比多少条快照（时间倒序，命中即停）。
+ *
+ * 快照正文压缩后没法在 SQL 里比字符串，只能取回来在 JS 里逐条解码 ——
+ * 于是需要一个上限，否则「这一个会话什么都没改」时会退化成扫全表。
+ * 400 条 ≈ 最近 20 个章节的完整快照历史，足够覆盖「崩在最近一次保存之后」。
+ */
+const SNAPSHOT_SCAN_LIMIT = 400;
+
+/**
  * 会话令牌：`novel-session-open` 每开一次编辑器会话就换一个新值。
  *
  * 会话标记在整个应用会话里一直是 running（窗口活着 = 会话进行中），而
@@ -583,25 +605,40 @@ function buildRecovery(): NovelRecoveryDto | null {
   // （快照是正文的整份拷贝，每章保留 20 版，2000 章就是 4 万条 × 3000 字），
   // 而这条查询挂在装载通道上 —— 每次打开书架都要跑一遍。
   // 配合 idx_novel_snapshots_created 从最新往回扫，命中第一条即停。
-  const mismatch = dbGet(
+  //
+  // ⚠️ 比较已经**搬到 JS**（P2-13）：快照正文按 codec 压缩落盘后，SQL 的
+  // `c.content <> s.content` 比的是「BLOB 与 TEXT」，永远不等 —— 恢复横幅会对
+  // 每一条快照都误报。改成按时间倒序取一批、逐条解码后比字符串，仍然「命中即停」；
+  // 批量上限 SNAPSHOT_SCAN_LIMIT 只是给最坏情况封顶（全部命中 = 什么都没改，
+  // 那种情况下少报一次也远好过每次开书架扫全表）。
+  const mismatches = dbAll(
     `SELECT s.created_at AS snapshot_time, s.word_count AS snapshot_words,
-            c.word_count AS chapter_words, c.id AS chapter_id, c.title AS chapter_title
+            s.content AS snapshot_content, s.codec AS snapshot_codec,
+            c.word_count AS chapter_words, c.content AS chapter_content,
+            c.id AS chapter_id, c.title AS chapter_title
        FROM novel_snapshots s
        JOIN novel_chapters c ON c.id = s.chapter_id
       WHERE s.created_at >= ?
         AND c.deleted_at IS NULL
-        AND c.content <> s.content
-      ORDER BY s.created_at DESC LIMIT 1`,
-    [Date.now() - RECOVERY_SNAPSHOT_WINDOW_MS],
-  ) as
-    | {
-        snapshot_time: number;
-        snapshot_words: number;
-        chapter_words: number;
-        chapter_id: string;
-        chapter_title: string | null;
-      }
-    | undefined;
+      ORDER BY s.created_at DESC LIMIT ?`,
+    [Date.now() - RECOVERY_SNAPSHOT_WINDOW_MS, SNAPSHOT_SCAN_LIMIT],
+  ) as Array<{
+    snapshot_time: number;
+    snapshot_words: number;
+    snapshot_content: string | Buffer;
+    snapshot_codec: string | null;
+    chapter_words: number;
+    chapter_content: string;
+    chapter_id: string;
+    chapter_title: string | null;
+  }>;
+  const mismatch = mismatches.find(
+    (row) =>
+      decodeSnapshotContent({
+        content: row.snapshot_content,
+        codec: row.snapshot_codec,
+      }) !== row.chapter_content,
+  );
   if (!mismatch) return null;
 
   // 报过即记账：本会话内重进编辑器 / 切书不再重复弹（见 SESSION_TOKEN_KEY 说明）
@@ -1604,9 +1641,20 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
           wordCount - last.word_count >= SNAPSHOT_DELTA_WORDS ||
           now - last.created_at >= SNAPSHOT_INTERVAL_MS;
         if (shouldSnapshot) {
+          // 正文压缩后再落盘（P2-13）：快照是整章全文副本，明文会让这个表
+          // 随「章数 × 20 版」线性膨胀到几百 MB。codec 与 content 必须成对写入。
+          const packed = encodeSnapshotContent(content);
           dbRun(
-            "INSERT INTO novel_snapshots (id, chapter_id, content, word_count, delta_words, kind, label, created_at) VALUES (?, ?, ?, ?, ?, 'auto', '', ?)",
-            [createId("s"), id, content, wordCount, wordCount - (last?.word_count ?? 0), now],
+            "INSERT INTO novel_snapshots (id, chapter_id, content, codec, word_count, delta_words, kind, label, created_at) VALUES (?, ?, ?, ?, ?, ?, 'auto', '', ?)",
+            [
+              createId("s"),
+              id,
+              packed.content,
+              packed.codec,
+              wordCount,
+              wordCount - (last?.word_count ?? 0),
+              now,
+            ],
           );
           // 环形保留：只留最近 SNAPSHOT_KEEP 版**自动**快照。
           // 手动版本（kind='manual'）不参与回收 —— 那是作者明确要留下的里程碑，
@@ -1632,6 +1680,38 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
     },
   );
 
+  /**
+   * 全书正文检索（P2-12）：只把**命中章**的正文读进主进程，处数与片段在这里算。
+   *
+   * 为什么不在渲染层做：旧实现先 `ensureAllContents` 把整本正文（2000 章 × 3000 字
+   * ≈ 12 MB 字符串对象，实际内存两三倍）搬进渲染进程再逐章 indexOf —— 首搜慢、
+   * 内存翻倍，而 `novel_chapters.content` 本来就在库里，是白白搬了一遍。
+   *
+   * 匹配用 `instr()` 而不是 `LIKE`：`LIKE` 会把关键词里的 `%` / `_` 当通配符（得转义），
+   * 且对 ASCII 大小写不敏感 —— 那样主进程算出的处数与渲染层补算当前章的口径就不一致了。
+   * `instr` 是全等子串匹配，和 `indexOf` 同语义。
+   */
+  ipcMain.handle(
+    "novel-search-book",
+    (_event, workId: string, keyword: string): NovelSearchHitDTO[] => {
+      const needle = String(keyword ?? "").trim();
+      if (!needle || !workId || !isNovelDbReady()) return [];
+      const rows = dbAll(
+        `SELECT id, title, content FROM novel_chapters
+          WHERE work_id = ? AND deleted_at IS NULL AND instr(content, ?) > 0`,
+        [workId, needle],
+      ) as Array<{ id: string; title: string; content: string }>;
+      return rows
+        .map((row) => ({
+          chapterId: row.id,
+          chapterTitle: row.title,
+          count: countTextOccurrences(row.content, needle),
+          snippet: buildSearchSnippet(row.content, needle),
+        }))
+        .sort((a, b) => b.count - a.count);
+    },
+  );
+
   // 章节历史快照列表（快照抽屉按需加载）
   ipcMain.handle("novel-snapshot-list", (_event, chapterId: string) =>
     (dbAll(
@@ -1640,7 +1720,7 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
     ) as NovelSnapshotRow[]).map((row) => ({
       id: row.id,
       chapterId: row.chapter_id,
-      content: row.content,
+      content: decodeSnapshotContent(row),
       deltaWords: row.delta_words,
       kind: row.kind === "manual" ? ("manual" as const) : ("auto" as const),
       label: row.label ?? "",
@@ -1671,12 +1751,14 @@ ipcMain.handle("novel-editor-reset-template", () => seedTemplateBook());
       const id = createId("s");
       // 备注上限 40 字：抽屉只有 300px 宽，再长也显示不全，还会把时间行挤掉
       const trimmed = String(label ?? "").trim().slice(0, 40);
+      const packed = encodeSnapshotContent(content);
       dbRun(
-        "INSERT INTO novel_snapshots (id, chapter_id, content, word_count, delta_words, kind, label, created_at) VALUES (?, ?, ?, ?, ?, 'manual', ?, ?)",
+        "INSERT INTO novel_snapshots (id, chapter_id, content, codec, word_count, delta_words, kind, label, created_at) VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?)",
         [
           id,
           chapterId,
-          content,
+          packed.content,
+          packed.codec,
           wordCount,
           wordCount - (chapter.word_count ?? 0),
           trimmed,

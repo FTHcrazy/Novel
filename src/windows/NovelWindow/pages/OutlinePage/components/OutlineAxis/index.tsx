@@ -14,7 +14,7 @@
  * 浮卡：casts.cardX/cardY 有值即画浮卡 + 虚线牵回宿主事件，拖动改坐标。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Input, InputNumber, Modal } from "antd";
+import { Button, Input, InputNumber, Modal } from "antd";
 import {
   chainNumbers,
   chainOf,
@@ -234,9 +234,9 @@ function ContextMenu({
         "sep" in item ? (
           <div key={`sep-${index}`} className="ol-cmenu__sep" />
         ) : (
-          <button
+          <Button
             key={item.key}
-            type="button"
+            type="text"
             role="menuitem"
             className={`ol-cmenu__item${item.danger ? " is-danger" : ""}`}
             onClick={() => {
@@ -245,7 +245,7 @@ function ContextMenu({
             }}
           >
             {item.label}
-          </button>
+          </Button>
         ),
       )}
     </div>
@@ -309,51 +309,51 @@ function ZoneStyleMenu({
       <div className="ol-zmenu__row">
         <b>形状</b>
         {ZONE_SHAPES.map((shape) => (
-          <button
+          <Button
             key={shape.value}
-            type="button"
+            type="text"
             className={`ol-zmenu__opt${
               (zone.shape || "brace") === shape.value ? " is-on" : ""
             }`}
             onClick={() => void patchZone(zone.id, { shape: shape.value })}
           >
             {shape.label}
-          </button>
+          </Button>
         ))}
       </div>
       <div className="ol-zmenu__row">
         <b>线条</b>
-        <button
-          type="button"
+        <Button
+          type="text"
           className={`ol-zmenu__opt${zone.solid ? "" : " is-on"}`}
           onClick={() => void patchZone(zone.id, { solid: false })}
         >
           虚线
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          type="text"
           className={`ol-zmenu__opt${zone.solid ? " is-on" : ""}`}
           onClick={() => void patchZone(zone.id, { solid: true })}
         >
           实线
-        </button>
+        </Button>
       </div>
       <div className="ol-zmenu__row">
         <b>填充</b>
-        <button
-          type="button"
+        <Button
+          type="text"
           className={`ol-zmenu__opt${zone.filled ? "" : " is-on"}`}
           onClick={() => void patchZone(zone.id, { filled: false })}
         >
           无
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          type="text"
           className={`ol-zmenu__opt${zone.filled ? " is-on" : ""}`}
           onClick={() => void patchZone(zone.id, { filled: true })}
         >
           淡底
-        </button>
+        </Button>
       </div>
       <div className="ol-zmenu__row">
         <b>颜色</b>
@@ -375,8 +375,8 @@ function ZoneStyleMenu({
           />
         ))}
       </div>
-      <button
-        type="button"
+      <Button
+        type="text"
         className="ol-zmenu__del"
         onClick={() => {
           onClose();
@@ -384,7 +384,7 @@ function ZoneStyleMenu({
         }}
       >
         删除区域
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1708,13 +1708,13 @@ export default function OutlineAxis() {
         <span className="ol-floatbar__txt">
           {floatCasts.length} 张浮卡未收纳
         </span>
-        <button
-          type="button"
+        <Button
+          type="text"
           className="ol-floatbar__btn"
           onClick={() => void collectFloats()}
         >
           一键收回
-        </button>
+        </Button>
       </div>
     ) : null;
 
@@ -1814,9 +1814,9 @@ export default function OutlineAxis() {
       </svg>
       {/* 断口：双击接回（旧实现只是不画线，作者看不到断在哪） */}
       {links.breaks.map((item) => (
-        <button
+        <Button
           key={item.eventId}
-          type="button"
+          type="text"
           className="ol-break"
           style={{ left: item.x - 9, top: item.y - 9 }}
           title="推进链在此断开 · 双击接回"
@@ -1829,7 +1829,7 @@ export default function OutlineAxis() {
           }}
         >
           ✂
-        </button>
+        </Button>
       ))}
       {/* 断口首次引导：气泡挂第一个断口旁，6s 自动消失且不再出现 */}
       {showBreakHint && links.breaks[0] && (
@@ -2066,13 +2066,13 @@ export default function OutlineAxis() {
             ? "先建一条时间线，再按 N 新建第一个事件"
             : "从左侧托盘把卡片拖到轨道行，或按 N 新建第一个事件"}
           {lanes.length > 0 && (
-            <button
-              type="button"
+            <Button
+              type="text"
               className="ol-axis__empty-cta"
               onClick={() => void addEvent(null)}
             >
               新建第一个事件（N）
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -2403,10 +2403,11 @@ function FloatLayer({
               {[...(entity?.name ?? "?")][0]}
             </span>
             <span className="ol-fcard__nm">{entity?.name ?? "?"}</span>
-            <button
-              type="button"
+            <Button
+              type="text"
               className="ol-fcard__btn"
               title="收回事件卡内"
+              aria-label="收回事件卡内"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
@@ -2414,11 +2415,12 @@ function FloatLayer({
               }}
             >
               ↩
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              type="text"
               className="ol-fcard__btn is-del"
               title="移除这处出场"
+              aria-label="移除这处出场"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
@@ -2428,7 +2430,7 @@ function FloatLayer({
               }}
             >
               ×
-            </button>
+            </Button>
           </div>
         );
       })}
