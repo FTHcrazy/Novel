@@ -317,8 +317,18 @@ export interface VolumeOrderUpdate {
 // ── 快照策略（与渲染层 novel-config.ts 的 SAVE 保持同步） ──
 
 export const SNAPSHOT_KEEP = 20;
+/** 手动「存为版本」的保留上限：不参与自动回收，但没有上限会让表无界膨胀；
+ *  50 版对一章的里程碑密度已经非常宽裕，超出后最老的先出（FIFO）。 */
+export const MANUAL_SNAPSHOT_KEEP = 50;
 export const SNAPSHOT_DELTA_WORDS = 500;
 export const SNAPSHOT_INTERVAL_MS = 300_000;
+
+// ── 全书搜索（novel-search-book） ──
+/** 结果上限：instr 全扫本身就在主进程同步跑，命中章过多时返回体与渲染层
+ *  列表都会失控；200 章对「全书找一段话」远超实际需要，超出部分截断。 */
+export const SEARCH_MAX_HITS = 200;
+/** 关键词长度上限：超长词的 instr 扫描成本线性放大且没有业务意义 */
+export const SEARCH_KEYWORD_MAX = 100;
 
 // ── 封面压缩（novel-work-cover） ──
 /** 封面入库宽度上限：书架网格最大 ~160px 宽，320 够 2x 屏，一张 ≈ 20KB */
@@ -442,11 +452,36 @@ export function setConfig(key: string, value: string): void {
 }
 
 /** 写入 usage_log 埋点（R14）：payload 序列化失败不影响主流程 */
+/** 埋点 payload 序列化上限：渲染层可经 novel-usage-log 直传任意 payload，
+ *  不设上限的话一条超大 payload 会永久留在 usage_log 里（该表无清理机制） */
+const USAGE_PAYLOAD_MAX = 2048;
+
+/** IN 集合分批大小：SQLite 变量上限历来按 999 计，超大数组（全书 2000 章的
+ *  批量正文回填）一把梭会直接撞 `Too many SQL variables` 抛错 */
+export const SQL_IN_CHUNK = 500;
+
+/** 把 ids 按 SQL_IN_CHUNK 分批逐段执行，摊平结果（保序不保跨批去重） */
+export function runInChunks<T>(
+  ids: string[],
+  run: (chunk: string[]) => T[],
+): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += SQL_IN_CHUNK) {
+    out.push(...run(ids.slice(i, i + SQL_IN_CHUNK)));
+  }
+  return out;
+}
+
 export function logUsage(event: string, payload: Record<string, unknown>): void {
   try {
+    let serialized = JSON.stringify(payload);
+    if (serialized.length > USAGE_PAYLOAD_MAX) {
+      // 截断而不是丢弃：事件名与时间戳保留，尾部标记让排查时知道被剪过
+      serialized = `${serialized.slice(0, USAGE_PAYLOAD_MAX)}…(truncated)`;
+    }
     dbRun("INSERT INTO novel_usage_log (event, payload, created_at) VALUES (?, ?, ?)", [
       event,
-      JSON.stringify(payload),
+      serialized,
       Date.now(),
     ]);
   } catch {

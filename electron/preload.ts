@@ -288,6 +288,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       trackedInvoke('novel-chapter-save', id, content, wordCount) as Promise<boolean>,
     listSnapshots: (chapterId: string) =>
       trackedInvoke('novel-snapshot-list', chapterId),
+    // 按需取单条快照正文（对比 / 回滚用；列表只回元数据，见 novel-snapshot-list）
+    snapshotContent: (chapterId: string, snapshotId: string) =>
+      trackedInvoke('novel-snapshot-content', chapterId, snapshotId) as Promise<string | null>,
     createSnapshot: (chapterId: string, content: string, wordCount: number, label: string) =>
       trackedInvoke('novel-snapshot-create', chapterId, content, wordCount, label),
     addChapter: (chapter: unknown) =>

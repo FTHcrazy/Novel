@@ -6,7 +6,7 @@
  */
 
 import type { NovelVolumeRow, NovelChapterRow, NovelWorkDto } from "./novel-handlers-shared";
-import { normalizeGenre, COVER_MAX_WIDTH, COVER_JPEG_QUALITY, PACK_CHILD_TABLES, PACK_WORK_TABLES, toChapterDto } from "./novel-handlers-shared";
+import { normalizeGenre, COVER_MAX_WIDTH, COVER_JPEG_QUALITY, PACK_CHILD_TABLES, PACK_WORK_TABLES, toChapterDto, runInChunks } from "./novel-handlers-shared";
 import { ipcMain, dialog, nativeImage } from "electron";
 import { novelAll as dbAll, novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { log } from "../../core/logger";
@@ -131,11 +131,14 @@ export function registerNovelWorkHandlers(): void {
     if (!Array.isArray(chapterIds) || chapterIds.length === 0) return {};
     const ids = chapterIds.filter((id) => typeof id === "string" && id);
     if (ids.length === 0) return {};
-    const placeholders = ids.map(() => "?").join(", ");
-    const rows = dbAll(
-      `SELECT id, content FROM novel_chapters WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
-      ids,
-    ) as Array<{ id: string; content: string }>;
+    // 分批跑：全书 2000 章一次回填时占位符会撞 SQLite 变量上限直接抛错
+    const rows = runInChunks(ids, (chunk) => {
+      const placeholders = chunk.map(() => "?").join(", ");
+      return dbAll(
+        `SELECT id, content FROM novel_chapters WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+        chunk,
+      ) as Array<{ id: string; content: string }>;
+    });
     const result: Record<string, string> = {};
     for (const row of rows) result[row.id] = row.content;
     return result;

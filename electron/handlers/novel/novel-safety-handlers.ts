@@ -180,13 +180,28 @@ function restoreVolume(id: string): boolean {
       "SELECT id, sort FROM novel_chapters WHERE volume_id = ? AND deleted_at = ? ORDER BY sort",
       [id, batch],
     ) as Array<{ id: string; sort: number }>;
+    // 批量占位一次算好（P2-15 消 N+1）：旧实现每章跑 2 条查询（占位探测 +
+    // MAX+1），百章的卷恢复就是 200 条；这里改为读一次现有占位 + 一次 MAX，
+    // 循环内只做内存判断，语义与逐章探测一致（刚放回的章也占位）
+    const occupied = new Set(
+      (
+        novelAll(
+          "SELECT sort FROM novel_chapters WHERE volume_id = ? AND deleted_at IS NULL",
+          [id],
+        ) as Array<{ sort: number }>
+      ).map((row) => row.sort),
+    );
+    const maxRow = novelGet(
+      "SELECT COALESCE(MAX(sort), 0) + 1 AS next FROM novel_chapters WHERE volume_id = ? AND deleted_at IS NULL",
+      [id],
+    ) as { next?: number } | undefined;
+    let nextSort = Number(maxRow?.next) || 1;
     for (const chapter of children) {
+      let sort = chapter.sort;
+      if (occupied.has(sort)) sort = nextSort++;
+      occupied.add(sort);
       novelRun("UPDATE novel_chapters SET deleted_at = NULL, sort = ? WHERE id = ?", [
-        pickRestoreSort(
-          "novel_chapters",
-          { column: "volume_id", value: id },
-          chapter.sort,
-        ),
+        sort,
         chapter.id,
       ]);
     }
@@ -357,6 +372,14 @@ export function registerNovelSafetyHandlers(): void {
 
     const abs = path.resolve(String(filePath ?? ""));
     if (!abs || !fs.existsSync(abs)) throw new Error("备份包已不存在，请重新选择");
+
+    // 体积上限（P2-15）：旧实现把整个 zip 一次 readFileSync 进内存，没有
+    // 上限 —— 一个异常巨大的文件就能把主进程内存顶爆。正常整库备份（含
+    // deflate 压缩后的正文）远小于 512MB。
+    const MAX_RESTORE_ZIP_BYTES = 512 * 1024 * 1024;
+    if (fs.statSync(abs).size > MAX_RESTORE_ZIP_BYTES) {
+      throw new Error("备份包过大（上限 512MB），请确认选择的是本应用导出的备份");
+    }
 
     // 【P0-S2 安全修复】filePath 来自渲染层，必须先对账来源再动库：
     // ① 刚经「选包」对话框选出的那一个包（lastPickedRestorePath 精确匹配）；

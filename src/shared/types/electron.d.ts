@@ -54,14 +54,15 @@ export interface NovelChapterDTO {
 export interface NovelSnapshotDTO {
   id: string
   chapterId: string
-  content: string
   deltaWords: number
-  /** 'auto' = 保存链路自动留的（环形 20 版）；'manual' = 作者「存为版本」，不回收 */
+  /** 'auto' = 保存链路自动留的（环形 20 版）；'manual' = 作者「存为版本」，超 50 版 FIFO 回收 */
   kind: 'auto' | 'manual'
   /** 手动版本的备注（自动快照为空串） */
   label: string
   createdAt: number
 }
+// 注意：快照列表只回元数据（P2-15 性能修复），正文经 snapshotContent 按需取
+// 一条 —— 20~70 条逐条解压 + 全文过 IPC 的旧做法已移除。
 
 /** 全书检索的一条命中（P2-12）：一章一条，已按处数倒序 */
 export interface NovelSearchHitDTO {
@@ -1241,6 +1242,8 @@ export interface ElectronAPI {
      */
     searchBook: (workId: string, keyword: string) => Promise<NovelSearchHitDTO[]>
     listSnapshots: (chapterId: string) => Promise<NovelSnapshotDTO[]>
+    /** 按需取单条快照正文（对比 / 回滚用；列表只回元数据） */
+    snapshotContent: (chapterId: string, snapshotId: string) => Promise<string | null>
     /** 手动「存为版本」：正文由渲染层传入（库里的可能落后于 800ms 防抖） */
     createSnapshot: (
       chapterId: string,

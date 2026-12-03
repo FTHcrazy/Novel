@@ -22,6 +22,10 @@ import {
 } from "./app-protocol-cache";
 
 const MAIN = readFileSync(path.resolve(process.cwd(), "electron/main.ts"), "utf8");
+const CORE = readFileSync(
+  path.resolve(process.cwd(), "electron/core/app-protocol-cache.ts"),
+  "utf8",
+);
 
 describe("哈希资产判定", () => {
   it("识别真实产物文件名（含 base64url 的 `-` / `_`）", () => {
@@ -90,11 +94,16 @@ describe("dist 产物与策略一致性（构建产物存在时校验）", () =>
 });
 
 describe("app:// 协议接入守卫", () => {
-  it("协议响应写入 Cache-Control", () => {
+  it("协议响应写入 Cache-Control（构造收进 serveAppProtocolAsset，main.ts 委托）", () => {
+    // main.ts 只保留协议注册 + 委托：响应构造（含穿越断言与 404）在 core 层
     const start = MAIN.indexOf('protocol.handle("app"');
     expect(start).toBeGreaterThan(-1);
     const body = MAIN.slice(start, start + 1200);
-    expect(body).toMatch(/"Cache-Control":\s*resolveAppProtocolCacheControl\(/);
+    expect(body).toContain("serveAppProtocolAsset(cleanUrl, DIST, getMimeType)");
+    // 缓存头策略本体（P2-15 从 main.ts 收进来的部分）必须写进响应
+    expect(CORE).toMatch(
+      /"Cache-Control":\s*resolveAppProtocolCacheControl\(/,
+    );
   });
 
   it("app scheme 开启 V8 代码缓存（自定义 scheme 默认不写字节码缓存）", () => {

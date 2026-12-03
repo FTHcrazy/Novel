@@ -108,6 +108,7 @@ function switchAiDb(email: string): void {
   log("info", "main", "ai", `ai.db 已就绪: ${dbPath}`);
   // 启动即清一次过期调用日志：不走写入路径也能保证 30 天保留期生效
   trimAiLogs(true);
+  trimAiEvents(true);
 }
 
 /** 获取 ai.db 实例（未初始化时抛错） */
@@ -227,9 +228,17 @@ export function logAiEvent(entry: AiEventEntry): void {
   }
 }
 
-/** 滚动清理：超出条数上限或时间下界的老事件，批量删到界限内 */
-export function trimAiEvents(): void {
+/** 滚动清理节流：事件保留期以「条数 + 天」计，分钟级延迟无意义，
+ *  而每条事件都跑两条 DELETE（每条全索引扫）纯粹浪费 —— 1 小时至多一次。 */
+const AI_EVENT_TRIM_INTERVAL_MS = 60 * 60 * 1000;
+let aiEventTrimmedAt = 0;
+
+/** 滚动清理：超出条数上限或时间下界的老事件，批量删到界限内（节流见上方） */
+export function trimAiEvents(force = false): void {
   if (!aiDb) return;
+  const now = Date.now();
+  if (!force && now - aiEventTrimmedAt < AI_EVENT_TRIM_INTERVAL_MS) return;
+  aiEventTrimmedAt = now;
   try {
     aiRun(
       `DELETE FROM ai_event

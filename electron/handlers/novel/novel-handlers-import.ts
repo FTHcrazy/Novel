@@ -6,6 +6,7 @@
  */
 
 import path from "node:path";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import mammoth from "mammoth";
 import type { NovelWorkDto } from "./novel-handlers-shared";
@@ -30,6 +31,14 @@ export function registerNovelImportHandlers(): void {
     const filePath = result.filePaths[0];
     const fileName = path.basename(filePath);
     const ext = path.extname(filePath).toLowerCase();
+
+    // 体积上限（P2-15）：正文是纯文本，50MB ≈ 2500 万字，远超任何正常的
+    // 单本小说；DOCX 解析（mammoth）在主进程主线程跑，更大的文件会把
+    // 主进程冻住，直接拒绝比冻住好。
+    const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
+    if (fs.statSync(filePath).size > MAX_IMPORT_BYTES) {
+      throw new Error("文件过大（上限 50MB），请先拆分后再导入");
+    }
 
     // DOCX：mammoth 抽取正文纯文本后，走与 TXT 完全相同的解析链路。
     // 抽取出的是字符串，转成 UTF-8 字节回传，保持渲染层「字节 → 解码 → 拆章」
@@ -144,7 +153,10 @@ export function registerNovelImportHandlers(): void {
       ext = "txt",
       filterName = "文本文件",
     ): Promise<{ path: string } | null> => {
-      const suffix = ext.replace(/^\./, "") || "txt";
+      // ext 白名单：只收短字母数字后缀（渲染层传值拼进文件名与 dialog filter，
+      // 收紧后 `../../x` 之类脏值直接回退 TXT）
+      const raw = ext.replace(/^\./, "") || "txt";
+      const suffix = /^[a-z0-9]{1,8}$/i.test(raw) ? raw.toLowerCase() : "txt";
       const safeName = defaultName.replace(/[\\/:*?"<>|]/g, "_").trim() || "导出";
       // 调用方可能已经把扩展名写进 defaultName（「设定卡.txt」），去掉再拼，
       // 否则会存成 `设定卡.txt.txt`

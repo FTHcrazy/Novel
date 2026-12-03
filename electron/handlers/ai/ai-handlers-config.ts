@@ -2,7 +2,7 @@
  * AI 配置通道：ai-config-get / save / test / ollama-models / open-key-page。
  */
 
-import { KEY_PROVIDER, KEY_ENDPOINT, KEY_MODEL, KEY_CONTEXT_LEN, KEY_L3_ENABLED, getConfig, setConfig, readConfigInternal, persistApiKey, normalizeOpenAiEndpoint, httpStatusToError, networkErrorToCode, aiErrorMessage } from "./ai-handlers-shared";
+import { KEY_PROVIDER, KEY_ENDPOINT, KEY_MODEL, KEY_CONTEXT_LEN, KEY_L3_ENABLED, getConfig, setConfig, readConfigInternal, persistApiKey, normalizeOpenAiEndpoint, httpStatusToError, networkErrorToCode, aiErrorMessage, isValidAiEndpoint } from "./ai-handlers-shared";
 import type { AiProvider, AiConfig, AiResult, AiErrorCode } from "./ai-handlers-shared";
 import { appendAiLog } from "./ai-handlers-logs";
 import { BrowserWindow, ipcMain, net, shell } from "electron";
@@ -169,7 +169,13 @@ export function registerAiConfigHandlers(): void {
           setConfig(KEY_PROVIDER, payload.provider);
         }
         if (typeof payload.endpoint === "string") {
-          setConfig(KEY_ENDPOINT, payload.endpoint.trim());
+          const endpoint = payload.endpoint.trim();
+          // 空 = 未配置（由 generate 侧拦截）；非空必须是 http(s)，
+          // 防 Key 经 Authorization 头被带去任意协议地址
+          if (endpoint && !isValidAiEndpoint(endpoint)) {
+            return { ok: false, error: "服务地址必须以 http:// 或 https:// 开头" };
+          }
+          setConfig(KEY_ENDPOINT, endpoint);
         }
         if (typeof payload.model === "string") {
           setConfig(KEY_MODEL, payload.model.trim());
@@ -221,6 +227,9 @@ export function registerAiConfigHandlers(): void {
         (payload?.endpoint ?? "").trim() ||
         readConfigInternal().endpoint ||
         "http://localhost:11434";
+      if (!isValidAiEndpoint(endpoint)) {
+        return { ok: false, error: "服务地址必须以 http:// 或 https:// 开头" };
+      }
       const url = `${endpoint.replace(/\/+$/, "")}/api/tags`;
       try {
         const response = await net.fetch(url, {

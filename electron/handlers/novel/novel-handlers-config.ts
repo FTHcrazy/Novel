@@ -5,7 +5,7 @@
  * `novel-handlers-shared.ts`。注册入口仍从 `novel-handlers.ts` 汇聚。
  */
 
-import { setConfig, logUsage } from "./novel-handlers-shared";
+import { setConfig, logUsage, runInChunks } from "./novel-handlers-shared";
 import { ipcMain } from "electron";
 import { novelAll as dbAll, novelGet as dbGet, isNovelDbReady } from "../../novel/novel-db";
 import { log } from "../../core/logger";
@@ -60,11 +60,14 @@ function computeStreakDays(activeDays: ReadonlySet<string>, today: Date): number
     if (!Array.isArray(keys) || keys.length === 0) return {};
     const uniqueKeys = Array.from(new Set(keys.filter((key) => typeof key === "string" && key)));
     if (uniqueKeys.length === 0) return {};
-    const placeholders = uniqueKeys.map(() => "?").join(", ");
-    const rows = dbAll(
-      `SELECT key, value FROM novel_config WHERE key IN (${placeholders})`,
-      uniqueKeys,
-    ) as Array<{ key: string; value: string }>;
+    // 分批跑：键数由渲染层决定，超限直接抛错不如按块摊平（与 chapters-content 同策略）
+    const rows = runInChunks(uniqueKeys, (chunk) => {
+      const placeholders = chunk.map(() => "?").join(", ");
+      return dbAll(
+        `SELECT key, value FROM novel_config WHERE key IN (${placeholders})`,
+        chunk,
+      ) as Array<{ key: string; value: string }>;
+    });
     const result: Record<string, string> = {};
     for (const row of rows) result[row.key] = row.value;
     return result;

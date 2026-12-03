@@ -13,14 +13,16 @@ import { useNovelSnapshotActions } from "./useNovelSnapshotActions";
 
 // vi.mock 会被提升到文件顶 —— 桩函数必须用 vi.hoisted 创建，否则工厂里
 // 引用到的变量还没初始化（TDZ），整个测试文件会在收集阶段就挂掉。
-const { fetchChapterSnapshots, createChapterSnapshot } = vi.hoisted(() => ({
+const { fetchChapterSnapshots, createChapterSnapshot, fetchSnapshotContent } = vi.hoisted(() => ({
   fetchChapterSnapshots: vi.fn(),
   createChapterSnapshot: vi.fn(),
+  fetchSnapshotContent: vi.fn(),
 }));
 
 vi.mock("../services/novel-service", () => ({
   fetchChapterSnapshots,
   createChapterSnapshot,
+  fetchSnapshotContent,
 }));
 
 const chapter: NovelChapter = {
@@ -39,7 +41,6 @@ function makeSnapshot(overrides: Partial<NovelSnapshot> = {}): NovelSnapshot {
   return {
     id: "s1",
     chapterId: "c1",
-    content: "历史正文",
     deltaWords: 4,
     kind: "auto",
     label: "",
@@ -108,7 +109,7 @@ describe("useNovelSnapshotActions · 并发序号", () => {
 });
 
 describe("useNovelSnapshotActions · 回滚跨章防护", () => {
-  it("当前章的快照可以回滚出正文", async () => {
+  it("当前章的快照可以回滚出正文（正文按需经 fetchSnapshotContent 单条取）", async () => {
     const { result } = renderActions();
     const list = [makeSnapshot({ id: "s9", chapterId: "c1" })];
     fetchChapterSnapshots.mockResolvedValueOnce(list);
@@ -116,7 +117,10 @@ describe("useNovelSnapshotActions · 回滚跨章防护", () => {
       await result.current.loadSnapshots("c1");
     });
 
+    fetchSnapshotContent.mockResolvedValueOnce("历史正文");
     await expect(result.current.rollbackSnapshot("s9")).resolves.toBe("历史正文");
+    // 防护语义不变：只允许取「属于当前章」的快照
+    expect(fetchSnapshotContent).toHaveBeenCalledWith("c1", "s9");
   });
 
   it("列表残留的别章快照必须拒绝（防把 A 章历史灌进 B 章并落库）", async () => {
@@ -128,6 +132,7 @@ describe("useNovelSnapshotActions · 回滚跨章防护", () => {
     });
 
     await expect(result.current.rollbackSnapshot("s-x")).resolves.toBeNull();
+    expect(fetchSnapshotContent).not.toHaveBeenCalled();
   });
 
   it("不存在的快照 id 返回 null", async () => {

@@ -46,11 +46,10 @@ const LIMIT = 20;
 /** 已有关系写进 prompt 的条数上限：只用来「别重复」，不必把整张图倒进去 */
 const EXISTING_EDGE_LIMIT = 40;
 
-/** 关系窗口里能选的章节（正文只在这一层用，不往上抛） */
+/** 关系窗口里能选的章节（只含元数据；正文按需取，见 contentById） */
 export interface SuggestChapter {
   id: string;
   title: string;
-  content: string;
 }
 
 /** 一次推断会话；null = 还没有点过「从正文推断」 */
@@ -135,11 +134,15 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
   const [chapters, setChapters] = useState<SuggestChapter[]>([]);
   const [chaptersLoading, setChaptersLoading] = useState(false);
   const [chapterId, setChapterId] = useState<string | null>(null);
+  /** 已取到正文的章节（id → 正文）：范围最多送「本章 + 前两章」，逐条按需取 */
+  const [contentById, setContentById] = useState<Record<string, string>>({});
   const [session, setSession] = useState<RelationSuggestSession | null>(null);
   const [consentOpen, setConsentOpen] = useState(false);
 
-  /** 章节正文的装载只做一次（同一窗口内切书才需要重取） */
+  /** 章节元数据的装载只做一次（同一窗口内切书才需要重取） */
   const chaptersForRef = useRef<string | null>(null);
+  /** 正文取到哪一章了（同一章不重复取） */
+  const contentsForRef = useRef<{ workId: string; chapterId: string } | null>(null);
 
   const loadChapters = useCallback(async (): Promise<void> => {
     if (!workId) return;
@@ -151,7 +154,9 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
     }
     setChaptersLoading(true);
     try {
-      const bundle = (await api.editorLoad(true)) as NovelBundleDTO;
+      // 元数据装载（P2-15）：includeContent=false，不再把整本正文拉过 IPC ——
+      // 正文只随选中章经 novel-chapter-content 单章取
+      const bundle = (await api.editorLoad(false)) as NovelBundleDTO;
       const volumeOrder = new Map(
         bundle.volumes
           .slice()
@@ -165,7 +170,7 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
           const byVolume = (volumeOrder.get(a.volumeId) ?? 0) - (volumeOrder.get(b.volumeId) ?? 0);
           return byVolume !== 0 ? byVolume : a.sort - b.sort;
         })
-        .map((item) => ({ id: item.id, title: item.title, content: item.content }));
+        .map((item) => ({ id: item.id, title: item.title }));
       setChapters(list);
       chaptersForRef.current = workId;
       // 默认选「最近在写」的那一章：作者刚写完就来建关系图，多半就是为了它
@@ -189,9 +194,45 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
     }
   }, [workId, onNotify]);
 
+  // 选中章（含前两章，供「最近 3 章」范围）的正文按需取（P2-15）：
+  // 旧做法 editorLoad(true) 把整本正文拉过 IPC，实际最多只送 3 章进 prompt
+  useEffect(() => {
+    if (!workId || !chapterId) return;
+    if (
+      contentsForRef.current?.workId === workId &&
+      contentsForRef.current.chapterId === chapterId
+    ) {
+      return;
+    }
+    const api = window.electronAPI?.novel;
+    if (!api?.chapterContent) return;
+    const index = chapters.findIndex((item) => item.id === chapterId);
+    if (index < 0) return;
+    contentsForRef.current = { workId, chapterId };
+    const ids = chapters
+      .slice(Math.max(0, index - 2), index + 1)
+      .map((item) => item.id);
+    let cancelled = false;
+    Promise.all(
+      ids.map((id) =>
+        api
+          .chapterContent(id)
+          .then((content) => [id, content ?? ""] as const)
+          .catch(() => [id, ""] as const),
+      ),
+    ).then((pairs) => {
+      if (cancelled) return;
+      setContentById((current) => ({ ...current, ...Object.fromEntries(pairs) }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workId, chapterId, chapters]);
+
   // 切书：会话与章节缓存都作废（上一本书的候选写进这一本是不可逆的污染）
   useEffect(() => {
     chaptersForRef.current = null;
+    contentsForRef.current = null;
     setChapters([]);
     setChapterId(null);
     setSession(null);
@@ -208,7 +249,9 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
     setConsentOpen(false);
   }, []);
 
-  /** 按授权范围裁出要发送的正文（与授权弹窗的估算同源） */
+  /** 按授权范围裁出要发送的正文（与授权弹窗的估算同源）。
+   *  正文从 contentById 取：还没取到（异步在途）时按空串处理，上层的
+   *  「没有正文」守卫会拦住，不会把空稿送进 prompt。 */
   const buildPayload = useCallback(
     (targetChapterId: string, scope: L3Scope) => {
       const index = chapters.findIndex((item) => item.id === targetChapterId);
@@ -217,12 +260,18 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
       const previous = chapters.slice(Math.max(0, index - 2), index);
       return buildChapterScopePayload({
         scope,
-        chapter: { title: chapter.title, content: chapter.content },
-        previousChapters: previous.map((item) => ({ title: item.title, content: item.content })),
+        chapter: {
+          title: chapter.title,
+          content: contentById[chapter.id] ?? "",
+        },
+        previousChapters: previous.map((item) => ({
+          title: item.title,
+          content: contentById[item.id] ?? "",
+        })),
         budget: inputCharBudget(availability.config?.contextLen),
       });
     },
-    [chapters, availability.config?.contextLen],
+    [chapters, contentById, availability.config?.contextLen],
   );
 
   const consentEstimate = useMemo(() => {
@@ -374,7 +423,7 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
       return;
     }
     const chapter = chapters.find((item) => item.id === chapterId);
-    if (!chapter || !chapter.content.trim()) {
+    if (!chapter || !(contentById[chapter.id] ?? "").trim()) {
       onNotify("error", "这一章还没有正文，写点内容再推断关系");
       return;
     }
@@ -404,7 +453,7 @@ export function useRelationSuggest(options: UseRelationSuggestOptions): UseRelat
     }
     // 已授权：弹层里的「从正文推断关系」本身就是这一次的确认
     void doRun(chapterId, consent.scope);
-  }, [chapterId, chapters, availability, entities.length, consent.l3Enabled, consent.scope, doRun, onNotify]);
+  }, [chapterId, chapters, contentById, availability, entities.length, consent.l3Enabled, consent.scope, doRun, onNotify]);
 
   const confirmConsent = useCallback(async (): Promise<void> => {
     if (!chapterId) return;

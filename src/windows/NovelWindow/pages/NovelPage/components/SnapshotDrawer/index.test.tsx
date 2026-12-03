@@ -11,11 +11,17 @@
  * mousedown 先把抽屉关掉、同一次 click 又 toggle 回来，表现为点了没反应。
  */
 import path from "node:path";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as sass from "sass";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SnapshotDrawer from "./index";
 import { useNovelViewStore } from "../../store/useNovelViewStore";
+
+// P2-15：列表只回元数据，对比正文经服务按需取 —— 用桩控制返回内容
+const { fetchSnapshotContent } = vi.hoisted(() => ({
+  fetchSnapshotContent: vi.fn(),
+}));
+vi.mock("../../services/novel-service", () => ({ fetchSnapshotContent }));
 
 /**
  * 抽屉开合已改由视图 store 持有（P2-11 第三刀）：原来 `open` / `onClose`
@@ -40,6 +46,7 @@ const isClosed = () => {
 };
 
 beforeEach(() => {
+  vi.clearAllMocks();
   useNovelViewStore.getState().reset();
   useNovelViewStore.setState({ snapshotOpen: true });
 });
@@ -162,7 +169,6 @@ describe("SnapshotDrawer：手动版本（P1-6）", () => {
   const manual = {
     id: "s2",
     chapterId: "c1",
-    content: "第一段。\n第二段。",
     deltaWords: 12,
     kind: "manual" as const,
     label: "改完开头",
@@ -171,7 +177,6 @@ describe("SnapshotDrawer：手动版本（P1-6）", () => {
   const auto = {
     id: "s1",
     chapterId: "c1",
-    content: "第一段。",
     deltaWords: 5,
     kind: "auto" as const,
     label: "",
@@ -199,7 +204,8 @@ describe("SnapshotDrawer：手动版本（P1-6）", () => {
     expect(onSaveVersion).toHaveBeenCalledWith("大纲对齐前");
   });
 
-  it("对比：以当前正文为右侧，列出增删行与统计", () => {
+  it("对比：正文按需单条取，以当前正文为右侧，列出增删行与统计", async () => {
+    fetchSnapshotContent.mockResolvedValueOnce("第一段。");
     render(
       <SnapshotDrawer
         {...buildProps({ snapshots: [auto], currentContent: "第一段。\n新增一段。" })}
@@ -207,21 +213,26 @@ describe("SnapshotDrawer：手动版本（P1-6）", () => {
     );
 
     fireEvent.click(screen.getByLabelText(/对比/));
+    // 正文按需取：属于该章的快照用它的 id 拉一次
+    await waitFor(() => expect(fetchSnapshotContent).toHaveBeenCalledWith("c1", "s1"));
 
     // 相对当前正文：新增 1 行、删除 0 行
-    expect(screen.getByText("+1")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("+1")).toBeTruthy());
     expect(screen.getByText("−0")).toBeTruthy();
     // 新增行带 + 前缀，保留行带两个空格前缀
     expect(screen.getByText(/\+ 新增一段。/)).toBeTruthy();
   });
 
-  it("再点一次对比收起（同一时刻只展开一个版本）", () => {
+  it("再点一次对比收起（同一时刻只展开一个版本）", async () => {
+    fetchSnapshotContent.mockResolvedValue("第一段。");
     const { container } = render(
       <SnapshotDrawer {...buildProps({ snapshots: [auto], currentContent: "第一段。" })} />,
     );
 
     fireEvent.click(screen.getByLabelText(/对比/));
-    expect(container.querySelector(".nv-snap__diff")).not.toBeNull();
+    await waitFor(() =>
+      expect(container.querySelector(".nv-snap__diff")).not.toBeNull(),
+    );
 
     fireEvent.click(screen.getByLabelText(/对比/));
     expect(container.querySelector(".nv-snap__diff")).toBeNull();

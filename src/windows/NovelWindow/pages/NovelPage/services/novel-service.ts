@@ -50,9 +50,10 @@ import type {
 /** 生成带随机后缀的行 ID —— 定义在 shared（行囊模块跨窗口共用），此处转发 */
 export { createNovelId, logUsageEvent } from "@/shared/services/novel-shared";
 
-/** 拉取编辑器所需的全部数据（novel-editor-load） */
+/** 拉取编辑器所需的全部数据（novel-editor-load；正文大字段，编辑器专用） */
 export async function fetchNovelBundle(): Promise<NovelBundle> {
-  return window.electronAPI!.novel.editorLoad();
+  // 显式传 true：handler 缺省已改为 false（P2-15），元数据调用方不再静默拉正文
+  return window.electronAPI!.novel.editorLoad(true);
 }
 
 /** 拉取编辑器元数据（不含章节正文，novel-editor-load includeContent=false） */
@@ -251,11 +252,19 @@ export async function saveChapterContent(
   return window.electronAPI!.novel.saveChapter(chapterId, content, wordCount);
 }
 
-/** 拉取某章节的历史快照（novel-snapshot-list） */
+/** 拉取某章节的历史快照（novel-snapshot-list；只回元数据，正文按需取） */
 export async function fetchChapterSnapshots(
   chapterId: string,
 ): Promise<NovelSnapshot[]> {
   return window.electronAPI!.novel.listSnapshots(chapterId);
+}
+
+/** 按需取单条快照正文（novel-snapshot-content：对比 / 回滚各取一条） */
+export async function fetchSnapshotContent(
+  chapterId: string,
+  snapshotId: string,
+): Promise<string | null> {
+  return window.electronAPI!.novel.snapshotContent(chapterId, snapshotId);
 }
 
 /**

@@ -1,9 +1,10 @@
 import { Button, Input } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CloseOutlined, DiffOutlined, SaveOutlined } from "@ant-design/icons";
 import { diffLines, countDiff, type DiffLine } from "@/shared/novel/text-diff";
 import { formatClock, formatThousands } from "../../novel-utils";
 import type { NovelSnapshot } from "../../types";
+import { fetchSnapshotContent } from "../../services/novel-service";
 import {
   selectRightDrawer,
   useNovelViewStore,
@@ -104,12 +105,36 @@ export default function SnapshotDrawer({
     setDiffId(null);
   }, [activeChapterId, open]);
 
-  const openDiff = useMemo(() => {
-    if (!diffId) return null;
+  // 对比内容按需取（P2-15：列表只回元数据）。请求序号防并发后到：
+  // 连点两条快照的「对比」，慢的后到会覆盖先到的结果
+  const [openDiff, setOpenDiff] = useState<{
+    lines: DiffLine[];
+    added: number;
+    removed: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!diffId) {
+      setOpenDiff(null);
+      return;
+    }
     const target = snapshots.find((snapshot) => snapshot.id === diffId);
-    if (!target) return null;
-    const lines = diffLines(target.content, currentContent);
-    return { lines, ...countDiff(lines) };
+    if (!target) {
+      setOpenDiff(null);
+      return;
+    }
+    let cancelled = false;
+    fetchSnapshotContent(target.chapterId, target.id)
+      .then((snapshotContent) => {
+        if (cancelled || snapshotContent === null) return;
+        const lines = diffLines(snapshotContent, currentContent);
+        setOpenDiff({ lines, ...countDiff(lines) });
+      })
+      .catch(() => {
+        /* 取正文失败：保持上一次 diff 或空态，好过凭空白屏 */
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [diffId, snapshots, currentContent]);
 
   const manualCount = snapshots.filter((snapshot) => snapshot.kind === "manual").length;
@@ -216,7 +241,7 @@ export default function SnapshotDrawer({
                       </Button>
                     )}
                   </span>
-                  {diffId === snapshot.id && openDiff ? (
+                  {diffId === snapshot.id && openDiff && (
                     <div className="nv-snap__diff">
                       <span className="nv-snap__diff-head">
                         相对当前正文：
@@ -235,10 +260,6 @@ export default function SnapshotDrawer({
                         )}
                       </div>
                     </div>
-                  ) : (
-                    snapshot.content && (
-                      <p className="nv-snap__preview">{snapshot.content.slice(0, 90)}…</p>
-                    )
                   )}
                 </section>
               ))

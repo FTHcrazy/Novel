@@ -106,14 +106,14 @@ export interface NovelChapter {
   aiSummaryBatch?: string;
 }
 
-/** 章节快照：每章环形保留 20 版（需求稿 R3） */
+/** 章节快照：自动版环形保留 20 版，手动版超 50 版 FIFO 回收（需求稿 R3）。
+ *  只含元数据 —— 正文按需经 snapshotContent 取（列表逐条解压全文过 IPC 已移除） */
 export interface NovelSnapshot {
   id: string;
   chapterId: string;
-  content: string;
   /** 相对上一版的增量字数，用于「+512 字」展示 */
   deltaWords: number;
-  /** 'auto' = 自动快照（环形 20 版）；'manual' = 作者「存为版本」，不参与回收 */
+  /** 'auto' = 自动快照（环形 20 版）；'manual' = 作者「存为版本」，超 50 版 FIFO */
   kind: "auto" | "manual";
   /** 手动版本的备注；自动快照为空串 */
   label: string;

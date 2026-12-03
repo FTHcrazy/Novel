@@ -120,9 +120,11 @@ export function registerLogHandlers(): void {
   /** 打开日志根目录（排查入口，主进程 shell 打开系统文件管理器） */
   ipcMain.handle("log-open-dir", async (_event, windowName?: string) => {
     const root = getLogRoot();
+    // 净化字符集不含点号：`..` 会被替换成 `__`，杜绝 `log-open-dir("..")`
+    // 穿透到日志根的上级目录（窗口名是字母数字连字符，本来就不带点）
     const target =
       typeof windowName === "string" && windowName
-        ? path.join(root, windowName.replace(/[^a-zA-Z0-9._-]/g, "_"))
+        ? path.join(root, windowName.replace(/[^a-zA-Z0-9_-]/g, "_"))
         : root;
     try {
       await shell.openPath(target);

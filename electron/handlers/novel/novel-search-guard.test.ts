@@ -38,8 +38,9 @@ const read = (relative: string): string =>
 const NOVEL_HANDLERS = readHandlerSources("electron/handlers/novel/novel-handlers");
 const PRELOAD = read("electron/preload.ts");
 const ELECTRON_TYPES = read("src/shared/types/electron.d.ts");
-const USE_NOVEL_DATA = read(
-  "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelData.ts",
+// P2-11 域拆分后，渲染层检索逻辑收进了 useNovelSearchActions（原 useNovelData 的 searchBook）
+const SEARCH_ACTIONS = read(
+  "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelSearchActions.ts",
 );
 
 /** 去注释：反向断言（not.toContain）在此之前必须先剥掉，否则会被注释里的旧写法骗到（AGENTS §6.6） */
@@ -58,11 +59,11 @@ function searchHandlerBody(): string {
 
 /** 取渲染层 `const searchBook = useCallback(` 的函数体 */
 function rendererSearchBody(): string {
-  const from = USE_NOVEL_DATA.indexOf("const searchBook = useCallback(");
-  expect(from, "useNovelData.ts 里找不到 searchBook").toBeGreaterThan(-1);
-  const to = USE_NOVEL_DATA.indexOf("\n  );", from);
+  const from = SEARCH_ACTIONS.indexOf("const searchBook = useCallback(");
+  expect(from, "useNovelSearchActions.ts 里找不到 searchBook").toBeGreaterThan(-1);
+  const to = SEARCH_ACTIONS.indexOf("\n  );", from);
   expect(to, "searchBook 的函数体没有正常闭合").toBeGreaterThan(from);
-  return stripComments(USE_NOVEL_DATA.slice(from, to));
+  return stripComments(SEARCH_ACTIONS.slice(from, to));
 }
 
 describe("全书检索守卫（P2-12）", () => {

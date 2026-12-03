@@ -10,7 +10,6 @@ import {
 } from "electron";
 import type { WebContents } from "electron";
 import path from "path";
-import fs from "fs";
 import { initDb, closeDb, switchUserDb } from "./core/db";
 import {
   askCloseGuards,
@@ -19,7 +18,7 @@ import {
   registerCloseGuardHandlers,
   standDownCloseGuards,
 } from "./core/window/close-guard";
-import { resolveAppProtocolCacheControl } from "./core/app-protocol-cache";
+import { serveAppProtocolAsset } from "./core/app-protocol-cache";
 import { windowManager } from "./core/window/windowManager";
 import {
   pushPendingMessage,
@@ -1348,17 +1347,10 @@ app.whenReady().then(() => {
   protocol.handle("app", async (request) => {
     const url = request.url.replace("app://./", "");
     const cleanUrl = url.split("?")[0];
-    // cleanUrl 直接用于分档判定，filePath 多做了一次 decodeURIComponent：
-    // 哈希资产文件名均为 URL 安全字符（base64url），两者对真实请求永远等价，
-    // 故此处不解码也不影响分档；若将来路径含非安全字符，需把解码后的值一并传入判定。
-    const filePath = path.join(DIST, decodeURIComponent(cleanUrl));
-    const content = await fs.promises.readFile(filePath);
-    return new Response(content, {
-      headers: {
-        "Content-Type": getMimeType(filePath),
-        "Cache-Control": resolveAppProtocolCacheControl(cleanUrl),
-      },
-    });
+    // 响应构造（穿越断言 / 404 / MIME / 分档缓存头）在 core/app-protocol-cache.ts：
+    // cleanUrl 直接用于分档判定，filePath 多做一次 decodeURIComponent —— 哈希资产
+    // 文件名均为 URL 安全字符，对真实请求两者等价（详见 serveAppProtocolAsset 注释）。
+    return serveAppProtocolAsset(cleanUrl, DIST, getMimeType);
   });
 
   ipcMain.handle("find-in-page", (event, value?: string) => {

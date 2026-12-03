@@ -133,8 +133,9 @@ describe("主角名：三个同步场景都有链路", () => {
   });
 
   it("场景③要素库改名：右侧广播，行囊订阅", () => {
+    // P2-11 域拆分后，updateEntity（含改名广播）收进了 useNovelEntityActions
     const novelData = read(
-      "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelData.ts",
+      "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelEntityActions.ts",
     );
     // 右侧在 updateEntity 里广播（且只在名字真的变了时），带 entityId 精确定位
     expect(novelData).toMatch(

@@ -6,7 +6,7 @@
  */
 
 import type { NovelWorkRow, NovelVolumeRow, NovelChapterRow, NovelSnapshotRow, NovelNoteRow, NovelOutlineEntryRow, NovelEntityRow, NovelLinkRow, NovelSettingCategoryRow, NovelSettingLevelRow, NovelSettingLevelDto, NovelRecoveryDto, NovelBundleDto } from "./novel-handlers-shared";
-import { SNAPSHOT_KEEP, SNAPSHOT_DELTA_WORDS, SNAPSHOT_INTERVAL_MS, SESSION_KEY, createId, parseAliases, isEntryStatus, DEFAULT_SUB_PATTERN, isSettingKind, isCarryDir, setConfig, getConfigValue, logUsage, toChapterDto, toEntityDto, toLinkDto } from "./novel-handlers-shared";
+import { SNAPSHOT_KEEP, MANUAL_SNAPSHOT_KEEP, SEARCH_MAX_HITS, SEARCH_KEYWORD_MAX, SNAPSHOT_DELTA_WORDS, SNAPSHOT_INTERVAL_MS, SESSION_KEY, createId, parseAliases, isEntryStatus, DEFAULT_SUB_PATTERN, isSettingKind, isCarryDir, setConfig, getConfigValue, logUsage, toChapterDto, toEntityDto, toLinkDto } from "./novel-handlers-shared";
 import { ipcMain } from "electron";
 import { novelAll as dbAll, novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { decodeSnapshotContent, encodeSnapshotContent } from "../../novel/novel-snapshot-codec";
@@ -142,7 +142,7 @@ export function registerNovelEditorHandlers(): void {
   // 2. 判据依赖 config 里的 novel_seeded，而**老版本升级上来的用户没有这个键** ——
   //    他们删光自己的作品的下一刻就会触发一次清库，表现为「删掉的书全回来了，
   //    还多出一本模板书」。判据天生不可靠，不如不判。
-  ipcMain.handle("novel-editor-load", (_event, includeContent: boolean = true) => {
+  ipcMain.handle("novel-editor-load", (_event, includeContent: boolean = false) => {
     // ⚠️ 回收站（deleted_at）必须在装载层就过滤掉：卷章 / 要素 / 行囊都还在库里
     // （软删除只标记作品行），漏掉这条会让「已删除的作品」照旧出现在书架，
     // 并且它的章节还会参与续写位置与统计。彻底删除 see novel-work-delete。
@@ -166,6 +166,9 @@ export function registerNovelEditorHandlers(): void {
      * 2000 章 × 3000 字 ≈ 600 万字符，JS 侧 UTF-16 约 12MB，还要经
      * structured-clone 双份驻留并同步阻塞主进程与渲染进程。
      * 书架显式传 false，只取元数据列。
+     * P2-15：默认值从 true 改为 false —— 正文的大头只有编辑器装载真正需要，
+     * 而它显式传 true；下拉清单 / 关系图联想这类「只要元数据」的调用方忘传时，
+     * 缺省不再静默拉全书正文（两处调用方已显式改传 false）。
      */
     const chapters = (dbAll(
       includeContent
@@ -391,7 +394,7 @@ export function registerNovelEditorHandlers(): void {
   ipcMain.handle(
     "novel-search-book",
     (_event, workId: string, keyword: string): NovelSearchHitDTO[] => {
-      const needle = String(keyword ?? "").trim();
+      const needle = String(keyword ?? "").trim().slice(0, SEARCH_KEYWORD_MAX);
       if (!needle || !workId || !isNovelDbReady()) return [];
       const rows = dbAll(
         `SELECT id, title, content FROM novel_chapters
@@ -405,24 +408,40 @@ export function registerNovelEditorHandlers(): void {
           count: countTextOccurrences(row.content, needle),
           snippet: buildSearchSnippet(row.content, needle),
         }))
-        .sort((a, b) => b.count - a.count);
+        .sort((a, b) => b.count - a.count)
+        .slice(0, SEARCH_MAX_HITS);
     },
   );
 
-  // 章节历史快照列表（快照抽屉按需加载）
+  // 章节历史快照列表（快照抽屉按需加载）。
+  // P2-15 性能修复：只回元数据，不逐条解压正文 —— 列表通常有 20~70 条，每条
+  // 都是一次 BLOB 解压 + 全文过 IPC；正文只在上层「对比 / 回滚」时经
+  // novel-snapshot-content 按需取一条。
   ipcMain.handle("novel-snapshot-list", (_event, chapterId: string) =>
     (dbAll(
-      "SELECT * FROM novel_snapshots WHERE chapter_id = ? ORDER BY created_at DESC",
+      "SELECT id, chapter_id, delta_words, kind, label, created_at FROM novel_snapshots WHERE chapter_id = ? ORDER BY created_at DESC",
       [chapterId],
-    ) as NovelSnapshotRow[]).map((row) => ({
+    ) as Array<Pick<NovelSnapshotRow, "id" | "chapter_id" | "delta_words" | "kind" | "label" | "created_at">>).map((row) => ({
       id: row.id,
       chapterId: row.chapter_id,
-      content: decodeSnapshotContent(row),
       deltaWords: row.delta_words,
       kind: row.kind === "manual" ? ("manual" as const) : ("auto" as const),
       label: row.label ?? "",
       createdAt: row.created_at,
     })),
+  );
+
+  /** 按需取单条快照正文（对比 / 回滚用）；不属于该章的 id 返回 null */
+  ipcMain.handle(
+    "novel-snapshot-content",
+    (_event, chapterId: string, snapshotId: string): string | null => {
+      if (!chapterId || !snapshotId || !isNovelDbReady()) return null;
+      const row = dbGet(
+        "SELECT content, codec FROM novel_snapshots WHERE id = ? AND chapter_id = ?",
+        [snapshotId, chapterId],
+      ) as NovelSnapshotRow | undefined;
+      return row ? decodeSnapshotContent(row) : null;
+    },
   );
 
   /**
@@ -462,11 +481,20 @@ export function registerNovelEditorHandlers(): void {
           now,
         ],
       );
+      // 手动版本保留上限（P2-15）：超出 MANUAL_SNAPSHOT_KEEP 时最老的先出。
+      // 与自动快照同款 FIFO 子查询，只对 kind='manual' 生效。
+      dbRun(
+        `DELETE FROM novel_snapshots WHERE chapter_id = ? AND kind = 'manual' AND id IN (
+           SELECT id FROM novel_snapshots WHERE chapter_id = ? AND kind = 'manual'
+           ORDER BY created_at DESC LIMIT -1 OFFSET ?
+         )`,
+        [chapterId, chapterId, MANUAL_SNAPSHOT_KEEP],
+      );
       logUsage("snapshot", { chapterId, words: wordCount, manual: true });
+      // 只回元数据：正文渲染层手里就有（它刚传进来），不必再过一遍 IPC
       return {
         id,
         chapterId,
-        content,
         deltaWords: wordCount - (chapter.word_count ?? 0),
         kind: "manual" as const,
         label: trimmed,

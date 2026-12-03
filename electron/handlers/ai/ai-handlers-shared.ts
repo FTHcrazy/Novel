@@ -51,6 +51,18 @@ export type AiErrorCode =
   | "ollama_unavailable" // 本地 Ollama 未启动
   | "internal"; // 其它
 
+/**
+ * endpoint 协议白名单：只允许 http(s)。
+ *
+ * `ai-generate` / `ai-config-test` 会带上 `Authorization: Bearer <Key>`，
+ * endpoint 若允许任意协议（file: / ftp: / 自定义 scheme），渲染层把保存的
+ * endpoint 指到非 http 地址时 Key 会被带到意料之外的地方。保存、列模型、
+ * 生成三处统一走这里校验。
+ */
+export function isValidAiEndpoint(endpoint: string): boolean {
+  return /^https?:\/\/\S+/i.test(endpoint);
+}
+
 /** 生成请求（首版非流式；起名增强走这条） */
 export interface AiGenerateRequest {
   /** 系统提示词（可空，由调用方拼装，主进程不解释业务语义） */

@@ -173,7 +173,9 @@ export function registerNovelExportHandlers(): void {
       // 空 buffer 不弹框：弹了也只会写出一个 0 字节文件
       if (!buffer || buffer.byteLength === 0) return null;
 
-      const suffix = ext.replace(/^\./, "").toLowerCase() || "png";
+      // ext 白名单：只收短字母数字后缀（非法值回退 png），防脏值拼进文件名
+      const raw = String(ext ?? "").replace(/^\./, "").toLowerCase();
+      const suffix = /^[a-z0-9]{1,8}$/.test(raw) ? raw : "png";
       const safeName = String(defaultName ?? "")
         .replace(/[\\/:*?"<>|]/g, "_")
         .replace(/\s+/g, " ")

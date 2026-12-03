@@ -5,7 +5,7 @@
  */
 
 import type { AiResult, AiErrorCode, AiGenerateRequest, AiGenerateData } from "./ai-handlers-shared";
-import { readConfigInternal, buildOpenAiRequest, buildOllamaRequest, buildStreamRequest, httpStatusToError, networkErrorToCode, aiErrorMessage } from "./ai-handlers-shared";
+import { readConfigInternal, buildOpenAiRequest, buildOllamaRequest, buildStreamRequest, httpStatusToError, networkErrorToCode, aiErrorMessage, isValidAiEndpoint } from "./ai-handlers-shared";
 import { appendAiLog } from "./ai-handlers-logs";
 import { ipcMain, net } from "electron";
 import { logAiEvent } from "../../ai/ai-db";
@@ -88,7 +88,7 @@ async function generateInternal(
     writeEvent("fallback", { durationMs: Date.now() - startedAt, errorCode: code });
     return { ok: false, code, message: aiErrorMessage(code) };
   }
-  if (!cfg.endpoint.trim()) {
+  if (!isValidAiEndpoint(cfg.endpoint)) {
     const code: AiErrorCode = "invalid_endpoint";
     writeLog({ errorCode: code, errorMessage: aiErrorMessage(code) });
     writeEvent("fallback", { durationMs: Date.now() - startedAt, errorCode: code });
@@ -275,7 +275,7 @@ export function registerAiGenerateHandlers(): void {
     });
 
     if (!cfg.enabled) fail("not_configured");
-    if (!cfg.endpoint.trim()) fail("invalid_endpoint");
+    if (!isValidAiEndpoint(cfg.endpoint)) fail("invalid_endpoint");
     if (cfg.provider === "openai" && !cfg.apiKey) fail("missing_key");
     if (!cfg.model.trim()) fail("model_not_found", "未指定模型名，请先在设置里配置");
 

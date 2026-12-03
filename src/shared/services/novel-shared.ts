@@ -41,9 +41,11 @@ export interface PackBindableEntity {
  *
  * 走既有 `novel.editorLoad` 通道（任意窗口都能调），在渲染层过滤出
  * character 类型 —— 不为主窗口之外再造一个 IPC 通道。
+ * includeContent=false（P2-15）：这里只需要实体 id+name，旧默认值会把
+ * 全部作品的全部章节正文都拉过 IPC。
  */
 export async function fetchPackBindableEntities(): Promise<PackBindableEntity[]> {
-  const bundle = await window.electronAPI!.novel.editorLoad();
+  const bundle = await window.electronAPI!.novel.editorLoad(false);
   const entities: unknown = bundle.entities;
   if (!Array.isArray(entities)) return [];
   const result: PackBindableEntity[] = [];

@@ -24,6 +24,8 @@ const PRELOAD = read("electron/preload.ts");
 const RELATION_SERVICE = read("src/windows/RelationWindow/services/relation-service.ts");
 const NOVEL_APP = read("src/windows/NovelWindow/App.tsx");
 const NOVEL_PAGE = read("src/windows/NovelWindow/pages/NovelPage/NovelPage.tsx");
+// P2-11 域拆分后，编辑器能力句柄的登记（onEditorBridge 调用体）收进了壳层 hook
+const PAGE_SHELL = read("src/windows/NovelWindow/pages/NovelPage/hooks/useNovelPageShell.ts");
 const JUMP_STORE = read("src/windows/NovelWindow/store/useEntityJumpStore.ts");
 
 describe("主进程：window-send-to 统一承接「送不到就排队 / 先拉起」", () => {
@@ -158,8 +160,8 @@ describe("主窗口：判定只此一处，确认前不切书（状态机在 use
     expect(jump).toContain("editorReady");
     expect(jump).toContain('if (!input.hasBridge || !input.editorReady) return "defer";');
     // 句柄必须暴露就绪信号，且随 loading 翻转重新登记（否则 defer 永远等不到重判）
-    expect(NOVEL_PAGE).toContain("ready: () => !data.loading");
-    expect(NOVEL_PAGE).toContain("data.loading,");
+    expect(PAGE_SHELL).toContain("ready: () => !d.loading");
+    expect(PAGE_SHELL).toContain("d.loading,");
   });
 
   it("窗口是刚被这条跳转拉起来的：不直切，先恢复编辑器再按真实上一本书重判", () => {
@@ -203,7 +205,7 @@ describe("主窗口：判定只此一处，确认前不切书（状态机在 use
     expect(NOVEL_PAGE).not.toContain('api.on("rel-open-entity"');
     expect(NOVEL_PAGE).toContain("onEditorBridge");
     // activeWorkId 必须是 getter，不能是快照
-    expect(NOVEL_PAGE).toContain("activeWorkId: () => data.activeWorkId");
+    expect(PAGE_SHELL).toContain("activeWorkId: () => d.activeWorkId");
   });
 
   it("确认框由窗口根的状态驱动：两个按钮就是「取消 / 保存后跳转」", () => {

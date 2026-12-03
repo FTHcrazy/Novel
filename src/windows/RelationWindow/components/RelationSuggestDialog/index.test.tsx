@@ -19,8 +19,8 @@ afterEach(() => {
 });
 
 const CHAPTERS: SuggestChapter[] = [
-  { id: "c1", title: "第一章 山门", content: "李玄拜入青冥宗。" },
-  { id: "c2", title: "第二章 拜师", content: "苏棠跪下行礼。" },
+  { id: "c1", title: "第一章 山门" },
+  { id: "c2", title: "第二章 拜师" },
 ];
 
 function candidate(over: Partial<RelationCandidate> = {}): RelationCandidate {

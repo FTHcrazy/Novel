@@ -62,6 +62,9 @@ function ensureFontsDir(): string {
 /** 合法字体扩展名白名单 */
 const FONT_EXT_RE = /\.(ttf|otf|woff|woff2)$/i;
 
+/** 字体大小上限（50MB：正常字体不会超过，防超大响应撑爆主进程内存） */
+const MAX_FONT_BYTES = 50 * 1024 * 1024;
+
 /** webRequest CORS 补丁是否已挂（防热重载重复注册） */
 let corsPatched = false;
 
@@ -106,8 +109,26 @@ async function downloadFont(
     if (!response.ok) {
       return { ok: false, error: `下载失败（HTTP ${response.status}）` };
     }
+    // Content-Type 软校验：拒绝 HTML/JSON 等明显非字体响应（错误页、内网探测
+    // 返回的页面）；octet-stream / 缺失时放行（不少 CDN 不带精确字体类型）
+    const contentType = (response.headers.get("content-type") ?? "")
+      .toLowerCase()
+      .split(";")[0];
+    if (
+      /^text\/(html|plain)|^application\/(json|xml)/.test(contentType)
+    ) {
+      return { ok: false, error: "下载地址返回的不是字体文件，请检查直链" };
+    }
+    // 大小先看 content-length 再看实际体积，双保险拦截超大响应
+    const declared = Number(response.headers.get("content-length") ?? 0);
+    if (declared > MAX_FONT_BYTES) {
+      return { ok: false, error: "字体文件过大（上限 50MB）" };
+    }
     const buffer = Buffer.from(await response.arrayBuffer());
     if (buffer.length === 0) return { ok: false, error: "下载内容为空" };
+    if (buffer.length > MAX_FONT_BYTES) {
+      return { ok: false, error: "字体文件过大（上限 50MB）" };
+    }
 
     const dir = ensureFontsDir();
     const fileName = `${cleanFamily}${ext}`;

@@ -20,6 +20,9 @@
  *    「必须重新校验」在这条链路上没有可用的校验器，`no-store` 语义无歧义。
  */
 
+import path from "node:path";
+import fsp from "node:fs/promises";
+
 /** 哈希资产：一年 + immutable。文件名内容寻址，不需要也不应该回源。 */
 export const HASHED_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
@@ -61,4 +64,36 @@ export function isHashedAssetPath(rawPath: string): boolean {
 /** 按路径给出 `Cache-Control` 头取值 */
 export function resolveAppProtocolCacheControl(rawPath: string): string {
   return isHashedAssetPath(rawPath) ? HASHED_ASSET_CACHE_CONTROL : DYNAMIC_FILE_CACHE_CONTROL;
+}
+
+/**
+ * 读取 app:// 请求对应的 dist 资产并构造响应（P2-15 从 main.ts 收进来）。
+ *
+ * - 防御性穿越断言：`decodeURIComponent` 可能产生 `../`，即便 Chromium 已
+ *   规范化 URL，读盘前也必须确认落点仍在 dist 内；
+ * - 缺文件回 404（升级后旧哈希资产被删、入口拼错等），而不是未捕获异常。
+ *
+ * 协议**注册**仍在 main.ts（铁律 #3：协议属于 main.ts 职责），这里只承载
+ * 「把 URL 变成 Response」的策略逻辑。
+ */
+export async function serveAppProtocolAsset(
+  cleanUrl: string,
+  distDir: string,
+  mimeOf: (filePath: string) => string,
+): Promise<Response> {
+  const filePath = path.join(distDir, decodeURIComponent(cleanUrl));
+  if (filePath !== distDir && !filePath.startsWith(distDir + path.sep)) {
+    return new Response("Forbidden", { status: 403 });
+  }
+  try {
+    const content = await fsp.readFile(filePath);
+    return new Response(content, {
+      headers: {
+        "Content-Type": mimeOf(filePath),
+        "Cache-Control": resolveAppProtocolCacheControl(cleanUrl),
+      },
+    });
+  } catch {
+    return new Response("Not Found", { status: 404 });
+  }
 }

@@ -9,7 +9,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import type { NovelChapter, NovelSnapshot } from "../types";
-import { createChapterSnapshot, fetchChapterSnapshots } from "../services/novel-service";
+import { createChapterSnapshot, fetchChapterSnapshots, fetchSnapshotContent } from "../services/novel-service";
 
 export interface NovelSnapshotActionsDeps {
   activeChapterId: string | null;
@@ -43,14 +43,15 @@ export function useNovelSnapshotActions(deps: NovelSnapshotActionsDeps) {
     [],
   );
 
-  /** 回滚：返回该快照的正文，由上层灌入编辑器（需求稿 R3） */
+  /** 回滚：按需取该快照正文，由上层灌入编辑器（需求稿 R3）。
+   *  列表只回元数据（P2-15），正文在这里单条取 —— 只在作者真点「回滚」时付出一次解压成本。 */
   const rollbackSnapshot = useCallback(
     async (snapshotId: string): Promise<string | null> => {
       const target = snapshots.find((snapshot) => snapshot.id === snapshotId);
       // ⚠️ 必须校验快照属于当前章：抽屉开着时切章，列表可能是上一次请求的结果
       // （并发后到也会覆盖），直接返回正文会把 A 章的历史内容灌进 B 章并立刻落库
       if (!target || target.chapterId !== activeChapterId) return null;
-      return target.content;
+      return fetchSnapshotContent(target.chapterId, target.id);
     },
     [snapshots, activeChapterId],
   );

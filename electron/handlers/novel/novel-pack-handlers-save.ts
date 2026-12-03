@@ -29,9 +29,13 @@ export function registerNovelPackSaveHandlers(): void {
     const db = getDb();
     const now = Date.now();
 
+    // ① 写前快照：这是「撤销到上次保存」的回退点（REQ-042）。
+    // P2-15：挪到写事务**外** —— 它是约 13 条 SELECT 的纯读，放在事务里
+    // 会拉长持锁时间（事务内的写全部排在它后面）；它本来就是事务内
+    // 第一条语句，之前没有任何写，挪出去语义完全等价。
+    const before = readCharacterSnapshot(characterId);
+
     const apply = db.transaction(() => {
-      // ① 写前快照：这是「撤销到上次保存」的回退点（REQ-042）
-      const before = readCharacterSnapshot(characterId);
       const hasData =
         before.attrDefs.length > 0 ||
         before.attributes.length > 0 ||

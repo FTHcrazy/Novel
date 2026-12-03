@@ -114,6 +114,10 @@ function initializeNovelDb(database: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_novel_chapters_work
       ON novel_chapters(work_id, volume_id, sort);
+    -- 卷维度索引：shiftSortsAfter / 删卷 / 清卷 / 回收站恢复按 volume_id 过滤，
+    -- work_id 打头的复合索引用不上，缺这条就全表扫（含大正文列）
+    CREATE INDEX IF NOT EXISTS idx_novel_chapters_volume
+      ON novel_chapters(volume_id, sort);
     CREATE TABLE IF NOT EXISTS novel_snapshots (
       id TEXT PRIMARY KEY,
       chapter_id TEXT NOT NULL,
@@ -159,6 +163,8 @@ function initializeNovelDb(database: Database.Database): void {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_novel_outline_work ON novel_outline_entries(work_id);
+    CREATE INDEX IF NOT EXISTS idx_novel_outline_volume
+      ON novel_outline_entries(volume_id);
 
     -- ── 大纲工作台（事件时间轴，spec：docs/spec/outline-plan-spec.md v7.1）──
     -- 七表：projects（大纲域唯一挂作品点）+ lanes / events / entities / casts /
