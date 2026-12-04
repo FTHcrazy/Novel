@@ -100,6 +100,11 @@ export interface UseGraphDocResult {
    * 覆盖手动摆放的坐标，走与拖入相同的「离散动作立刻落库」通道。
    */
   relayout: () => void;
+  /**
+   * 「整理布局」正在跑（同步布局会阻塞主线程约 200ms/200 节点）。
+   * 工具栏据此显示 loading —— 否则点下去像没反应。
+   */
+  laying: boolean;
 }
 
 export function useGraphDoc(
@@ -112,6 +117,8 @@ export function useGraphDoc(
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [laying, setLaying] = useState(false);
+  const layingRef = useRef(false);
 
   const memoryRef = useRef<RelGraphDoc | null>(null);
   const workIdRef = useRef(workId);
@@ -281,9 +288,19 @@ export function useGraphDoc(
 
       let doc = result.doc ?? createEmptyGraphDoc();
       let needPersist = false;
+      /**
+       * 布局按需算、只算一次（审阅 P1-9）：首次播种与关系条数对账会同时命中，
+       * 此前各跑一遍 `layoutGraphNodes`（200 节点 ≈200ms，装一次图要卡两遍）。
+       * 两处的输入完全相同（baseDoc 的节点与边），没有任何理由重算。
+       */
+      let layoutCache: Map<string, LayoutPoint> | null = null;
+      const layoutOnce = (): Map<string, LayoutPoint> => {
+        layoutCache ??= layoutGraphNodes(src.baseDoc.nodes, src.baseDoc.edges);
+        return layoutCache;
+      };
 
       if (doc.autoSeeded !== 1) {
-        const layout = layoutGraphNodes(src.baseDoc.nodes, src.baseDoc.edges);
+        const layout = layoutOnce();
         const seeds = src.baseDoc.nodes.map((node) => ({
           id: node.id,
           point: layout.get(node.id) ?? { x: 0, y: 0 },
@@ -307,7 +324,7 @@ export function useGraphDoc(
        */
       const currentLinkCount = src.baseDoc.diagnostics.linkCount;
       if (doc.lc !== currentLinkCount) {
-        const layout = layoutGraphNodes(src.baseDoc.nodes, src.baseDoc.edges);
+        const layout = layoutOnce();
         const exempt = new Set(doc.hidden ?? []);
         const tops = src.baseDoc.all
           .filter(
@@ -513,21 +530,35 @@ export function useGraphDoc(
    */
   const relayout = useCallback(() => {
     if (!doc || !baseDoc) return;
+    // 连点两下不排两次：第二次点击应当被「整理中」挡掉
+    if (layingRef.current) return;
     const memberIds = new Set(doc.nodes.map((node) => node.id));
     const nodes = baseDoc.nodes.filter((node) => memberIds.has(node.id));
     if (nodes.length === 0) return;
     const edges = baseDoc.edges.filter(
       (edge) => memberIds.has(edge.source) && memberIds.has(edge.target),
     );
-    const layout = layoutGraphNodes(nodes, edges);
-    apply((current) => {
-      let next = current;
-      for (const node of nodes) {
-        const point = layout.get(node.id);
-        if (point) next = withMemberPosition(next, node.id, point);
-      }
-      return next;
-    }, true);
+
+    layingRef.current = true;
+    setLaying(true);
+    /* 先让一帧把 loading 画出来，再跑同步布局。
+       布局本身是 O(N log N) 的同步计算（200 节点 ≈200ms），直接在同一帧里跑，
+       浏览器根本没机会绘制「整理中…」，用户看到的就是「点了没反应」。 */
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const layout = layoutGraphNodes(nodes, edges);
+        apply((current) => {
+          let next = current;
+          for (const node of nodes) {
+            const point = layout.get(node.id);
+            if (point) next = withMemberPosition(next, node.id, point);
+          }
+          return next;
+        }, true);
+        layingRef.current = false;
+        setLaying(false);
+      });
+    });
   }, [apply, baseDoc, doc]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
@@ -596,6 +627,7 @@ export function useGraphDoc(
       moveNode,
       saveViewport,
       relayout,
+      laying,
     }),
     [
       doc,
@@ -615,6 +647,7 @@ export function useGraphDoc(
       moveNode,
       saveViewport,
       relayout,
+      laying,
     ],
   );
 }

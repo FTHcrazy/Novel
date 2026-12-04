@@ -18,7 +18,15 @@
  * 背后是真实要素与真实关系 —— 误按一次就是「图上看不见了，库里也没了」。
  * 删关系只能回主窗口右栏（W-17 只读边界）。
  */
-import { useCallback, useEffect, useMemo, useState, type DragEvent, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type Ref,
+} from "react";
 import { Button, Dropdown, Popconfirm } from "antd";
 import {
   ApartmentOutlined,
@@ -45,6 +53,7 @@ import {
   type OnNodeDrag,
   type NodeMouseHandler,
   type EdgeMouseHandler,
+  type OnMove,
 } from "@xyflow/react";
 import { createTypeMetaResolver } from "@/shared/novel/entity-type-meta";
 import type { CustomEntityTypeDef } from "@/shared/novel/entity-model";
@@ -89,6 +98,8 @@ export interface RelationCanvasProps {
    * 现存的图是用户摆过的，算法升级不会自动生效 —— 这个入口让用户主动重排。
    */
   onRelayout?: () => void;
+  /** 「整理布局」正在跑（同步布局阻塞主线程，按钮要给出反馈） */
+  relayouting?: boolean;
   /** 导出：App 层持有取景 hook，这里只放按钮 + 把根节点 ref 交出去 */
   rootRef?: Ref<HTMLDivElement>;
   exporting?: boolean;
@@ -125,6 +136,7 @@ function CanvasInner({
   exporting = false,
   onExport,
   onRelayout,
+  relayouting = false,
 }: RelationCanvasProps) {
   const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
   const metaOf = useMemo(() => createTypeMetaResolver(customTypes), [customTypes]);
@@ -143,7 +155,13 @@ function CanvasInner({
   const restoredViewport =
     viewport && !(viewport.k === 1 && viewport.tx === 0 && viewport.ty === 0) ? viewport : null;
 
-  /** 从 props 派生的「理想节点集」：位置来自记忆，选中态来自 props */
+  /**
+   * 从 props 派生的「理想节点集」：位置来自记忆。
+   *
+   * **刻意不带 `selected`**（审阅 P1-8）：选中是交互态，放进派生里就意味着
+   * 点一张卡要重跑 O(N) 的派生、丢掉其余 N-1 个刚构造好的对象。选中态由下面的
+   * 独立 effect 同步，只碰真正翻转的那一两个节点。
+   */
   const derivedNodes = useMemo<EntityFlowNode[]>(
     () =>
       doc.nodes.map((node) => {
@@ -152,7 +170,6 @@ function CanvasInner({
           id: node.id,
           type: "entity",
           position: positions.get(node.id) ?? { x: 0, y: 0 },
-          selected: node.id === selectedId,
           draggable: true,
           connectable: true,
           data: {
@@ -164,7 +181,7 @@ function CanvasInner({
           },
         };
       }),
-    [doc.nodes, metaOf, plan, positions, selectedId],
+    [doc.nodes, metaOf, plan, positions],
   );
 
   // 拖拽必须走本地状态：受控 nodes 若不接 onNodesChange，拖一次会立刻弹回原位。
@@ -177,10 +194,40 @@ function CanvasInner({
     );
   }, [derivedNodes]);
 
+  /**
+   * 选中态同步（P1-8）：只翻 `selected` 标志，最多产生两个新节点对象。
+   * 池子里点一行也会带动画布选中（`selectedId` 是上层单一事实源），所以不能
+   * 交给 React Flow 内部状态各走一套。
+   */
+  useEffect(() => {
+    setNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        const shouldSelect = node.id === selectedId;
+        if ((node.selected ?? false) === shouldSelect) return node;
+        changed = true;
+        return { ...node, selected: shouldSelect };
+      });
+      return changed ? next : current;
+    });
+  }, [selectedId]);
+
   /** 拖线过程中：手柄常显 + 画布虚线走主题色 */
   const [connecting, setConnecting] = useState(false);
   /** 缩放很小的时候手柄要加大（见 EntityNode/index.scss） */
   const [zoomedOut, setZoomedOut] = useState(false);
+  /**
+   * 缩放档位的上一次值（审阅 P1-16）：`onMove` 每帧都触发，逐帧 setState 即使
+   * 值相同也要走一次渲染判断，而本组件一动就带着全部 edges 的 memo 复检。
+   * 跨过 0.5 才 setState，其余帧连 bail-out 都不必发生。
+   */
+  const zoomedOutRef = useRef(false);
+  const applyZoomLevel = useCallback((zoomValue: number) => {
+    const next = zoomValue < 0.5;
+    if (next === zoomedOutRef.current) return;
+    zoomedOutRef.current = next;
+    setZoomedOut(next);
+  }, []);
 
   const anchorShifts = useMemo(
     () => computeEdgeAnchorShifts(doc.edges, positions),
@@ -310,6 +357,22 @@ function CanvasInner({
     onSelectEdge(null);
   }, [onSelect, onSelectEdge]);
 
+  // 平移 / 缩放：内联函数会让 React Flow 每次渲染都重装 store options（P1-16）
+  const handleMove = useCallback<OnMove>(
+    (_event, view) => applyZoomLevel(view.zoom),
+    [applyZoomLevel],
+  );
+  const handleMoveEnd = useCallback<OnMove>(
+    (_event, view) => {
+      applyZoomLevel(view.zoom);
+      // 视口只在结束那一刻写回：onMove 每帧写库会把数据库拖垮
+      onViewportChange({ k: view.zoom, tx: view.x, ty: view.y });
+    },
+    [applyZoomLevel, onViewportChange],
+  );
+  const handleConnectStart = useCallback(() => setConnecting(true), []);
+  const handleConnectEnd = useCallback(() => setConnecting(false), []);
+
   return (
     <div
       ref={rootRef}
@@ -376,8 +439,14 @@ function CanvasInner({
               cancelText="取消"
               onConfirm={onRelayout}
             >
-              <Button size="small" className="rel-canvas__btn" icon={<ApartmentOutlined />}>
-                整理布局
+              <Button
+                size="small"
+                className="rel-canvas__btn"
+                icon={<ApartmentOutlined />}
+                loading={relayouting}
+                disabled={relayouting}
+              >
+                {relayouting ? "整理中…" : "整理布局"}
               </Button>
             </Popconfirm>
           )}
@@ -430,14 +499,11 @@ function CanvasInner({
         onEdgeClick={handleEdgeClick}
         onPaneClick={handlePaneClick}
         onConnect={handleConnect}
-        onConnectStart={() => setConnecting(true)}
-        onConnectEnd={() => setConnecting(false)}
-        onMove={(_event, viewportValue) => setZoomedOut(viewportValue.zoom < 0.5)}
+        onConnectStart={handleConnectStart}
+        onConnectEnd={handleConnectEnd}
+        onMove={handleMove}
         // 平移 / 缩放结束才写回：onMove 每帧都触发，写库会被拖垮
-        onMoveEnd={(_event, viewportValue) => {
-          setZoomedOut(viewportValue.zoom < 0.5);
-          onViewportChange({ k: viewportValue.zoom, tx: viewportValue.x, ty: viewportValue.y });
-        }}
+        onMoveEnd={handleMoveEnd}
         nodesConnectable
         // 节点四边手柄都是 source，松散模式让「任意边起、任意边落」成立，
         // onConnect 的 source/target 仍由起/落点决定（见 EntityNode 注释）

@@ -38,14 +38,29 @@ describe("reconcileNodes", () => {
     expect(reconcileNodes(current, next)).toBe(current);
   });
 
-  it("选中态变化只换命中的那两个节点", () => {
+  it("选中态不参与对账：派生层不带 selected，一律沿用当前节点的选中（P1-8）", () => {
     const current = [node("a", 0, 0, true), node("b", 10, 10), node("c", 20, 20)];
-    const next = [node("a", 0, 0, false), node("b", 10, 10, true), node("c", 20, 20)];
+    // 派生层现在不带 selected：字段只有 id / position / data
+    const next: Node[] = [
+      { id: "a", position: { x: 0, y: 0 }, data: { label: "a" } },
+      { id: "b", position: { x: 10, y: 10 }, data: { label: "b" } },
+      { id: "c", position: { x: 20, y: 20 }, data: { label: "c" } },
+    ];
+
+    const merged = reconcileNodes(current, next);
+    // 全都能复用：选中态留在原对象上，派生不会把它抹掉
+    expect(merged).toBe(current);
+    expect(merged[0].selected).toBe(true);
+  });
+
+  it("重建的节点（坐标变了）保留当前选中态", () => {
+    const current = [node("a", 0, 0, true)];
+    const next: Node[] = [{ id: "a", position: { x: 50, y: 50 }, data: { label: "a" } }];
 
     const merged = reconcileNodes(current, next);
     expect(merged[0]).not.toBe(current[0]);
-    expect(merged[1]).not.toBe(current[1]);
-    expect(merged[2]).toBe(current[2]);
+    expect(merged[0].position).toEqual({ x: 50, y: 50 });
+    expect(merged[0].selected).toBe(true);
   });
 
   it("节点集合变化时整份采用新数组", () => {

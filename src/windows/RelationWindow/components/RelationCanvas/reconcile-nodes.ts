@@ -6,9 +6,13 @@
  * 逐个重渲染。而拖动一张卡实际只改了一个坐标 —— 其余节点保持原引用，React Flow
  * 与 EntityNode 的 memo 才有机会跳过。
  *
- * 判据只认「渲染相关内容」：坐标、选中态、data。data 用浅比较而不是引用比较——
+ * 判据只认「渲染相关内容」：坐标与 data。data 用浅比较而不是引用比较——
  * 上层每次派生都会重新构造 `{ node, color, plan }`，引用必然不同，而里面的值
  * （node 对象来自未重建的 doc、颜色与密度档是常量）大多没变。
+ *
+ * **选中态不归派生层管**（审阅 P1-8）：派生只描述「图长什么样」，选中是交互态，
+ * 由画布单独同步（只碰真正翻转的那一两个节点）。这里对账时一律沿用当前节点的
+ * `selected`，免得「重算一次 data 就把选中态抹掉」。
  */
 
 export interface FlowNodeLike {
@@ -43,18 +47,21 @@ export function reconcileNodes<T extends FlowNodeLike>(
   let reused = 0;
   const merged = next.map((node) => {
     const prev = byId.get(node.id);
+    if (!prev) return node;
     if (
-      prev &&
       prev.position.x === node.position.x &&
       prev.position.y === node.position.y &&
-      prev.selected === node.selected &&
       sameData(prev.data, node.data)
     ) {
       reused += 1;
       return prev;
     }
-    return node;
+    // 重建节点：坐标 / data 变了，但选中态沿用当前值（派生层不带 selected）
+    return prev.selected === node.selected
+      ? node
+      : ({ ...node, selected: prev.selected } as T);
   });
   // 全都能复用就返回原数组：React Flow 内部对数组引用做短路，省一次全量 diff
   return reused === next.length ? (current as unknown as T[]) : merged;
 }
+

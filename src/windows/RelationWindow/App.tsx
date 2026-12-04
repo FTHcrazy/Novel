@@ -633,6 +633,7 @@ export default function RelationWindowApp() {
               onMoveNode={graph.moveNode}
               onViewportChange={graph.saveViewport}
               onRelayout={graph.relayout}
+              relayouting={graph.laying}
               onOpenNode={openEntityInMain}
               onConnectDraft={handleConnectDraft}
               rootRef={canvasRootRef}
