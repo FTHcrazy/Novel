@@ -18,7 +18,7 @@
  * - LaneHead           泳道标头            - axis-parts    内联输入 / 右键菜单
  * - axis-menu-items    右键条目（纯函数）  - axis-geometry  常量与取色
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, InputNumber, Modal } from "antd";
 import {
   EV_W,
@@ -47,9 +47,9 @@ import {
   useWheelZoom,
 } from "./use-axis-gestures";
 import { useAxisViewport, VIEWPORT_PAD_X, VIEWPORT_PAD_Y } from "./use-viewport";
+import { useMeasuredCardHeight } from "./use-card-height";
 import { useAxisGeometry } from "./use-axis-geometry";
 import {
-  CARD_H_FALLBACK,
   EMPTY_CASTS,
   LANES_TOP,
   NOOP_CARD_ACTIONS,
@@ -170,8 +170,6 @@ export default function OutlineAxis() {
     zoneId: string;
   } | null>(null);
 
-  /** 卡片实测高度（首帧用兜底值，挂载后按真实 DOM 校正） */
-  const [cardH, setCardH] = useState(CARD_H_FALLBACK);
   /** hover 中的区域：成员卡统一打同色描边环（成员关系用「卡的反向反馈」表达，
       不再只靠框的精细几何） */
   const [hotZone, setHotZone] = useState<string | null>(null);
@@ -180,33 +178,11 @@ export default function OutlineAxis() {
   }, []);
 
   /**
-   * 量一次真实卡高：`.ol-ev` 的 min-height 150 只是下限，标题行 / 时间行的
-   * 行高会把它撑到 ~170。横向行高、同槽堆叠间距、纵向槽行距全部由卡高派生，
-   * 写死 150 就会「卡底戳出泳道行 + 第二张卡压住第一张」。
-   * 主题切换 / 窗口缩放改变行高时，ResizeObserver 会再校正一次。
+   * 实测卡高（见 use-card-height）：行高 / 堆叠间距 / 槽行距都由它派生。
+   * 只有方向切换要重绑（换的是画布 DOM 容器）；卡内容变化由 ResizeObserver
+   * 与 childList 观察自己上报，不用把 events / casts 塞进依赖。
    */
-  useLayoutEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const measure = (): void => {
-      let max = 0;
-      canvas
-        .querySelectorAll<HTMLElement>(".ol-cellcard .ol-ev")
-        .forEach((el) => {
-          max = Math.max(max, el.offsetHeight);
-        });
-      if (max > 0)
-        setCardH((prev) => (Math.abs(prev - max) > 0.5 ? max : prev));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    canvas
-      .querySelectorAll<HTMLElement>(".ol-cellcard .ol-ev")
-      .forEach((el) => {
-        observer.observe(el);
-      });
-    return () => observer.disconnect();
-  }, [dir, events, casts, lanes]);
+  const cardH = useMeasuredCardHeight(canvasRef, dir);
 
   /* ── 视口 → 几何：从数据 + 实测卡高 + 可见区间派生全部坐标 ── */
   const viewport = useAxisViewport(axisRef, zoom, dir);
@@ -377,6 +353,13 @@ export default function OutlineAxis() {
      内联闭包每次渲染都是新引用，memo 的浅比较永远过不了。抽成一份「带 id
      参数」的对象，用 useMemo 挂在真正影响行为的依赖上：依赖没变 → 同一份
      actions → 卡片跳过重渲染；依赖变了 → 新对象（旧闭包不会被复用）。 */
+  /** 区域 id → 取色（hover 描边环用）：一次建表，别在每张卡里 zones.find */
+  const zoneColorById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const zone of zones) map.set(zone.id, zoneColor(zone));
+    return map;
+  }, [zones]);
+
   const cardActions = useMemo<CardActions>(
     () => ({
       onPointerDown: (id, e) => beginCardDrag(id, e),
@@ -425,12 +408,10 @@ export default function OutlineAxis() {
     const dimmed = searchHits !== null && !searchHits.has(event.id);
     const slotInfo = chainIndexOf.get(event.id);
     // 区域 hover：本卡属于 hover 中的区域 → 打同色描边环
-    const hotColor = (() => {
-      if (!hotZone) return undefined;
-      if (!zonesByEvent.get(event.id)?.includes(hotZone)) return undefined;
-      const zone = zones.find((item) => item.id === hotZone);
-      return zone ? zoneColor(zone) : undefined;
-    })();
+    const hotColor =
+      hotZone && zonesByEvent.get(event.id)?.includes(hotZone)
+        ? zoneColorById.get(hotZone)
+        : undefined;
     return (
       <div
         key={event.id}

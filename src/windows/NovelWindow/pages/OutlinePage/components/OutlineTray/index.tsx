@@ -4,12 +4,8 @@
  */
 import { useMemo, useRef } from "react";
 import { useOutlineStore, trayCount } from "../../store/useOutlineStore";
-import {
-  chainNumbers,
-  looseEvents,
-  outlineSearchHits,
-  type ChainEvent,
-} from "@/shared/novel/outline";
+import { chainNumbers, looseEvents, type ChainEvent } from "@/shared/novel/outline";
+import { sharedSearchHits } from "../../search-hits";
 import type { OutlineEventDTO } from "@/shared/types/electron";
 import { beginCardDrag } from "../../dragGesture";
 import EventCard, { type CardActions } from "../EventCard";
@@ -47,9 +43,9 @@ export default function OutlineTray() {
   const loose = useMemo(() => looseEvents(events.map(asChain)), [events]);
   const numbers = useMemo(() => chainNumbers(loose), [loose]);
   const count = trayCount(events);
-  /** 命中集合只算一次（此前每次渲染全量扫正文，拖拽期间每帧都跑） */
+  /** 命中集合与画布 / 列表共用一次扫描（键是六个数组引用 + 关键词） */
   const searchHits = useMemo(
-    () => outlineSearchHits({ events, entities, casts, lanes, zones, eras }, query),
+    () => sharedSearchHits({ events, entities, casts, lanes, zones, eras }, query),
     [events, entities, casts, lanes, zones, eras, query],
   );
   /** 事件 / 出场索引：避免逐卡 `events.find` + `casts.filter`（N² 与 N×M） */

@@ -6,13 +6,8 @@
  */
 import { useMemo } from "react";
 import { Button } from "antd";
-import {
-  chainNumbers,
-  chainOf,
-  looseEvents,
-  outlineSearchHits,
-  type ChainEvent,
-} from "@/shared/novel/outline";
+import { chainNumbers, chainOf, looseEvents, type ChainEvent } from "@/shared/novel/outline";
+import { sharedSearchHits } from "../../search-hits";
 import { useOutlineStore } from "../../store/useOutlineStore";
 import type { OutlineEventDTO } from "@/shared/types/electron";
 import { ENTITY_TYPE_COLOR } from "../EventCard/constants";
@@ -40,12 +35,22 @@ export default function OutlineList() {
   const sortedLanes = useMemo(() => [...lanes].sort((a, b) => a.sort - b.sort), [lanes]);
   const byId = useMemo(() => new Map(entities.map((entity) => [entity.id, entity])), [entities]);
   const searchHits = useMemo(
-    () => outlineSearchHits({ events, entities, casts, lanes, zones, eras }, query),
+    () => sharedSearchHits({ events, entities, casts, lanes, zones, eras }, query),
     [events, entities, casts, lanes, zones, eras, query],
   );
+  /** 事件 → 出场（此前每行 casts.filter，行数 × 出场数是平方级） */
+  const castsByEvent = useMemo(() => {
+    const map = new Map<string, typeof casts>();
+    for (const cast of casts) {
+      const list = map.get(cast.eventId);
+      if (list) list.push(cast);
+      else map.set(cast.eventId, [cast]);
+    }
+    return map;
+  }, [casts]);
 
   const renderRow = (event: OutlineEventDTO, chainNumber: number): React.ReactNode => {
-    const own = casts.filter((cast) => cast.eventId === event.id);
+    const own = castsByEvent.get(event.id) ?? [];
     const dimmed = searchHits !== null && !searchHits.has(event.id);
     return (
       <Button

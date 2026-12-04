@@ -21,7 +21,6 @@ import {
   chainNumbers,
   chainOf,
   laneRowHeight,
-  outlineSearchHits,
   stackCardTop,
   type AxisDirection,
   type Box,
@@ -37,6 +36,7 @@ import type {
   OutlineZoneDTO,
 } from "@/shared/types/electron";
 import { compactedEras, maxSlotOf } from "../../store/useOutlineStore";
+import { sharedSearchHits } from "../../search-hits";
 import {
   asChain,
   colXFallback,
@@ -239,20 +239,10 @@ export function useAxisGeometry(input: AxisGeometryInput): AxisGeometry {
     [cardH],
   );
 
-  /** 搜索命中（标题/正文/别名 + 泳道/区域/时代带名）；null = 无搜索 */
+  /** 搜索命中（标题/正文/别名 + 泳道/区域/时代带名）；null = 无搜索。
+   *  与托盘 / 列表共用一次扫描（键是六个数组引用 + 关键词，见 search-hits）。 */
   const searchHits = useMemo(
-    () =>
-      outlineSearchHits(
-        {
-          events: events as OutlineEventDTO[],
-          entities: entities as OutlineEntityDTO[],
-          casts: casts as OutlineCastDTO[],
-          lanes: lanes as OutlineLaneDTO[],
-          zones: zones as OutlineZoneDTO[],
-          eras: eras as OutlineEraDTO[],
-        },
-        query,
-      ),
+    () => sharedSearchHits({ events, entities, casts, lanes, zones, eras }, query),
     [events, entities, casts, lanes, zones, eras, query],
   );
 

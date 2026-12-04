@@ -27,6 +27,7 @@ import {
 } from "../../../NovelPage/services/outline-service";
 import type { OutlineProjectDTO } from "@/shared/types/electron";
 import { openRenameDialog } from "../RenameDialog/openRename";
+import { useDebouncedSync } from "./use-debounced-sync";
 import "./index.scss";
 
 /** 相对时间（切换器 meta 口径：刚刚 / N 分钟前 / 昨天 / N 天前） */
@@ -65,6 +66,9 @@ export default function OutlineToolbar({
   const tidy = useOutlineStore((s) => s.tidy);
   const bindWork = useOutlineStore((s) => s.bindWork);
   const bindExistingWork = useOutlineStore((s) => s.bindExistingWork);
+
+  /** 搜索：本地即时回显，静默 120ms 才写 store（击键不再触发三处全量扫描） */
+  const [searchDraft, setSearchDraft, flushSearch] = useDebouncedSync(query, setQuery);
 
   const [projects, setProjects] = useState<OutlineProjectList>({
     drafts: [],
@@ -309,8 +313,9 @@ export default function OutlineToolbar({
         className="ol-toolbar__search"
         prefix={<SearchOutlined />}
         placeholder="搜索事件、角色"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        value={searchDraft}
+        onChange={(event) => setSearchDraft(event.target.value)}
+        onPressEnter={flushSearch}
         allowClear
       />
       <Button onClick={() => void addLane()}>事件线轨道</Button>
