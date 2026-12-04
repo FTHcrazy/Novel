@@ -61,6 +61,7 @@ import type { RelationGraphDoc } from "@/shared/novel/relation-graph";
 import EntityNode, { type EntityFlowNode } from "../EntityNode";
 import FloatingEdge from "../FloatingEdge";
 import { computeEdgeAnchorShifts } from "./anchor-shifts";
+import { publishObstacles } from "../FloatingEdge/obstacle-index";
 import { reconcileNodes } from "./reconcile-nodes";
 import { REL_NODE_DND_TYPE } from "../EntityPool";
 import type { GraphPoint, GraphViewport } from "../../utils/graph-doc";
@@ -193,6 +194,22 @@ function CanvasInner({
       reconcileNodes(current as EntityFlowNode[], derivedNodes),
     );
   }, [derivedNodes]);
+
+  /* 障碍索引（P1-14）：节点坐标一变就在这里重建一份，全体浮动边共享。
+     放在 effect 里是刻意的——索引只影响「线怎么绕」，晚一帧肉眼不可见；
+     若改成 props/context 下发，每次拖动都会把全部边重新渲染，反而更贵。 */
+  useEffect(() => {
+    publishObstacles(
+      nodes.map((node) => ({
+        id: node.id,
+        x: node.position.x,
+        y: node.position.y,
+        // 实测尺寸优先：节点还没量出来时按 0 跳过（那一帧也没有边需要绕行）
+        width: node.measured?.width ?? node.width ?? 0,
+        height: node.measured?.height ?? node.height ?? 0,
+      })),
+    );
+  }, [nodes]);
 
   /**
    * 选中态同步（P1-8）：只翻 `selected` 标志，最多产生两个新节点对象。

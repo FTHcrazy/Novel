@@ -13,13 +13,18 @@
  * 但不改变「一条边 = 一对要素」的合并语义。
  */
 import { memo, useMemo } from "react";
-import { BaseEdge, useInternalNode, useStoreApi, type EdgeProps, type InternalNode } from "@xyflow/react";
+import { BaseEdge, useInternalNode, type EdgeProps, type InternalNode } from "@xyflow/react";
 import {
   buildFloatingEdgePath,
   buildStraightEdgePath,
   getFloatingEdgeParams,
+  type FloatingEdgePath,
   type NodeRect,
 } from "./geometry";
+import { obstaclesBetween } from "./obstacle-index";
+
+/** 空障碍（首帧未测量 / 图里只有两张卡时共用一份，免得每次渲染新建数组） */
+const NO_OBSTACLES: NodeRect[] = [];
 
 /** InternalNode → 几何用的绝对矩形（宽高以实测为准，未测到时回退声明值） */
 function rectOf(node: InternalNode | undefined): NodeRect | null {
@@ -73,51 +78,75 @@ function FloatingEdgeInner({
   const sourceShift = typeof edgeData?.sourceShift === "number" ? edgeData.sourceShift : 0;
   const targetShift = typeof edgeData?.targetShift === "number" ? edgeData.targetShift : 0;
 
-  const params = measured
-    ? getFloatingEdgeParams(
-        sourceRect as NodeRect,
-        targetRect as NodeRect,
-        sourceShift,
-        targetShift,
-      )
-    : {
+  /**
+   * 路径计算整体 memo（审阅 P1-14）。
+   *
+   * 此前每次渲染都重算：12 段采样 × 障碍 × 最多 9 次试探，选中变化 / 导出态
+   * 切换这类「边的样式变了但几何没变」的重渲染也要全跑一遍。依赖只列端点
+   * 矩形的**数值**，矩形对象每次渲染都是新引用，列对象等于没 memo。
+   */
+  const sx = sourceRect?.x ?? 0;
+  const sy = sourceRect?.y ?? 0;
+  const sw = sourceRect?.width ?? 0;
+  const sh = sourceRect?.height ?? 0;
+  const tx = targetRect?.x ?? 0;
+  const ty = targetRect?.y ?? 0;
+  const tw = targetRect?.width ?? 0;
+  const th = targetRect?.height ?? 0;
+
+  const pathData = useMemo<FloatingEdgePath>(() => {
+    if (!measured || !sourceRect || !targetRect) {
+      return buildStraightEdgePath({
         sx: sourceX,
         sy: sourceY,
         tx: targetX,
         ty: targetY,
         sourcePos: sourcePosition,
         targetPos: targetPosition,
-      };
-
-  // 障碍绕行：只把「中心落在两端之间、且不是端点」的卡片交给几何层。紧凑网格
-  // 里挡路的总是同一行的中间格，筛掉远处节点后每条边只看 1~2 张卡，不做全图扫描。
-  // 订阅 nodeLookup 而非逐节点 useInternalNode —— 后者的 hook 数量随节点数暴涨。
-  // 障碍绕行：只把「中心落在两端之间、且不是端点」的卡片交给几何层。紧凑网格
-  // 里挡路的总是同一行的中间格，筛掉远处节点后每条边只看 1~2 张卡，不做全图扫描。
-  // 用 useStoreApi 在端点变化时读一次当前节点位置，不订阅整个 nodeLookup ——
-  // 后者会让任意节点移动都触发所有边重算，200 节点拖拽时会卡。
-  const storeApi = useStoreApi();
-  const obstacleRects = useMemo<NodeRect[]>(() => {
-    if (!measured) return [];
-    const minX = Math.min(params.sx, params.tx) - 60;
-    const maxX = Math.max(params.sx, params.tx) + 60;
-    const minY = Math.min(params.sy, params.ty) - 60;
-    const maxY = Math.max(params.sy, params.ty) + 60;
-    const rects: NodeRect[] = [];
-    for (const [nodeId, node] of storeApi.getState().nodeLookup) {
-      if (nodeId === source || nodeId === target) continue;
-      const rect = rectOf(node);
-      if (rect === null || rect.width <= 0 || rect.height <= 0) continue;
-      const cx = rect.x + rect.width / 2;
-      const cy = rect.y + rect.height / 2;
-      if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY) rects.push(rect);
+      });
     }
-    return rects;
-  }, [storeApi, measured, params.sx, params.sy, params.tx, params.ty, source, target]);
+    const params = getFloatingEdgeParams(
+      sourceRect,
+      targetRect,
+      sourceShift,
+      targetShift,
+    );
+    // 障碍只取「落在两端包围盒附近」的卡：紧凑网格里挡路的总是同一行的
+    // 中间格，共享索引一次建表后这里只查几格，不再每条边扫全图。
+    const obstacles = obstaclesBetween(
+      {
+        minX: Math.min(params.sx, params.tx) - 60,
+        maxX: Math.max(params.sx, params.tx) + 60,
+        minY: Math.min(params.sy, params.ty) - 60,
+        maxY: Math.max(params.sy, params.ty) + 60,
+      },
+      source,
+      target,
+    );
+    return buildFloatingEdgePath(params, obstacles.length > 0 ? obstacles : NO_OBSTACLES);
+  }, [
+    measured,
+    sx,
+    sy,
+    sw,
+    sh,
+    tx,
+    ty,
+    tw,
+    th,
+    sourceShift,
+    targetShift,
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    source,
+    target,
+  ]);
 
-  const { path, labelX, labelY } = measured
-    ? buildFloatingEdgePath(params, obstacleRects)
-    : buildStraightEdgePath(params);
+  const { path, labelX, labelY } = pathData;
 
   return (
     <BaseEdge

@@ -8,26 +8,20 @@
  *
  * 行本身仍是 antd `Button`（键盘可达 / focus 环 / 禁用语义），外观在
  * `index.scss` 里用清零点 mixin 重绘。
+ *
+ * **memo + 自定义比较（审阅 P1-15）**：`doc` 每次重建都会换出一批新的节点对象，
+ * 默认的引用比较根本拦不住 —— 拖一次节点，池子里几百行全部重渲染。行上真正
+ * 影响像素的只有 id / 名称 / 是否上图 / 关联数 / 类型名 / 是否选中，判据见
+ * `compare.ts`（纯函数，单测直接钉住）。
  */
+import { memo } from "react";
 import { Button, Tooltip } from "antd";
 import { MinusCircleOutlined, PlusCircleOutlined } from "@ant-design/icons";
-import type { KeyboardEvent } from "react";
-import type { RelationGraphNode } from "@/shared/novel/relation-graph";
 import { REL_NODE_DND_TYPE } from "../../dnd";
+import { samePoolRow, type PoolRowProps } from "./compare";
 import "./index.scss";
 
-export interface PoolRowProps {
-  node: RelationGraphNode;
-  /** 类型显示名，用于 title（「角色 · 林晚」） */
-  typeLabel: string;
-  selected: boolean;
-  onSelect: (nodeId: string) => void;
-  onAdd: (nodeId: string) => void;
-  onRemove: (nodeId: string) => void;
-  onKeyDown: (event: KeyboardEvent<HTMLElement>, node: RelationGraphNode) => void;
-}
-
-export default function PoolRow({
+function PoolRow({
   node,
   typeLabel,
   selected,
@@ -89,3 +83,5 @@ export default function PoolRow({
     </li>
   );
 }
+
+export default memo(PoolRow, samePoolRow);

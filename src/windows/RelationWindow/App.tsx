@@ -293,13 +293,21 @@ export default function RelationWindowApp() {
     setSelectedEdgeId((current) => (current === edgeId ? current : edgeId));
   }, []);
 
-  /** 池子「一键上图」：落点按黄金角螺旋排，连续点上图不会叠在一起 */
-  const handleAdd = useCallback(
-    (nodeId: string) => {
-      graph.addNode(nodeId, suggestNodeSpot(graph.positions.size));
-    },
-    [graph],
-  );
+  /**
+   * 池子「一键上图」：落点按黄金角螺旋排，连续点上图不会叠在一起。
+   *
+   * 依赖故意留空（审阅 P1-15）：`graph` 每次拖动 / 存视口都会换新对象，
+   * 挂在它上面会让这个回调每帧换引用，池子里几百行的 memo 全部失效
+   * （行组件拿到的 props 一变，整池重渲染）。最新值经 ref 在 effect 里取。
+   */
+  const graphRef = useRef(graph);
+  useEffect(() => {
+    graphRef.current = graph;
+  });
+  const handleAdd = useCallback((nodeId: string) => {
+    const current = graphRef.current;
+    current.addNode(nodeId, suggestNodeSpot(current.positions.size));
+  }, []);
 
   /** 手柄拖到另一张卡：自身连线当场阻断（不弹确认框），其余进二次确认 */
   const handleConnectDraft = useCallback(
