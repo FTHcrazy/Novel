@@ -136,12 +136,18 @@ jobs:
       # （如 Novel.Setup.1.3.0.exe）会一直赖在 Release 里白占一百多 MB，
       # 还得和新的 Novel.Setup.exe 抢「latest」直链的注意力。
       # 这里按「本次实际会上传的文件名」做白名单，其余一律删掉。
-      - name: 清理过期的 Release 资产
+      #
+      # 为什么整步「永不失败」：清理只是瘦身，删不掉旧资产最坏是多占几 MB，
+      # 但发布本身会因此整步中断（首跑 v1.4.0 就是这样：构建、上传产物都成功，
+      # 卡在这里 exit 1，Release 没建出来）。故 set +e + 每处 gh 失败都降级成
+      # ::warning::，并把 stderr 打进日志，下次真出错能在 annotation 里直接看到原因。
+      - name: 清理过期的 Release 资产（尽力而为）
         if: startsWith(github.ref, 'refs/tags/') || inputs.attach_to_release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set +e
           tag="v${{ steps.ver.outputs.version }}"
           # 逐个收集，避免 ls 的通配符在缺少某类文件时返回非零（runner 的 bash 带 -e）
           want=" "
@@ -149,19 +155,36 @@ jobs:
             if [ -f "$f" ]; then want="$want$(basename "$f") "; fi
           done
           echo "白名单:$want"
+
+          err=$(mktemp)
           assets=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
-            --jq '.assets[] | "\(.id)\t\(.name)"' 2>/dev/null || true)
-          if [ -z "$assets" ]; then
-            echo "Release ${tag} 尚不存在，跳过清理"
+            --jq '.assets[] | "\(.id)\t\(.name)"' 2>"$err")
+          code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "::warning::读取 Release ${tag} 失败（exit ${code}），跳过清理：$(head -c 400 "$err" | tr '\n' ' ')"
             exit 0
           fi
+          if [ -z "$assets" ]; then
+            echo "Release ${tag} 尚无资产，跳过清理"
+            exit 0
+          fi
+
           while IFS=$'\t' read -r id name; do
             [ -z "$id" ] && continue
             case "$want" in
-              *" $name "*) echo "保留: $name" ;;
-              *) echo "删除: $name ($id)"; gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" ;;
+              *" $name "*)
+                echo "保留: $name"
+                ;;
+              *)
+                if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" 2>"$err"; then
+                  echo "删除: $name ($id)"
+                else
+                  echo "::warning::删除资产 ${name} (${id}) 失败，保留原样：$(head -c 400 "$err" | tr '\n' ' ')"
+                fi
+                ;;
             esac
           done <<< "$assets"
+          exit 0
 
       # latest.yml 必须和 exe 一起上传：将来接 electron-updater 自动更新时，
       # 客户端就是读 latest.yml 里的 sha512 校验安装包的
