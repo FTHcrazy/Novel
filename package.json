@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "electron:dev": "node scripts/ensure-electron.mjs && concurrently -k \"vite\" \"wait-on tcp:5173 && node scripts/start-electron.js\"",
-    "electron:build": "tsc -b && vite build && cross-env ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ electron-builder",
+    "electron:build": "tsc -b && vite build && cross-env ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ electron-builder --publish never",
     "electron:build:dir": "tsc -b && vite build && cross-env ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ electron-builder --dir",
     "electron:build:nomap": "cross-env NOVEL_WITH_MAP=0 pnpm electron:build",
     "electron:build:dir:nomap": "cross-env NOVEL_WITH_MAP=0 pnpm electron:build:dir",
@@ -97,6 +97,7 @@
     "npmRebuild": false,
     "electronDist": "node_modules/electron/dist",
     "compression": "maximum",
+    "artifactName": "Novel.Setup.${ext}",
     "afterPack": "./scripts/after-pack.js",
     "directories": {
       "output": "release"
