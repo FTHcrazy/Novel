@@ -252,20 +252,25 @@ describe("虚拟化：只渲染视口内的卡片（§12.1）", () => {
     });
     const restore = stubViewport(1200, 800);
     try {
-      renderAxis();
-      const first = document.querySelectorAll(".ol-cellcard").length;
+      // 作用域限定在本次渲染的容器内：jsdom 下同一文件多次 render 的 DOM 会叠加
+      const { container } = render(
+        <App>
+          <OutlineAxis />
+        </App>,
+      );
+      const first = container.querySelectorAll(".ol-cellcard").length;
       expect(first).toBeGreaterThan(0);
       expect(first).toBeLessThan(40);
-      expect(document.querySelector('[data-event-id="e0"]')).not.toBeNull();
+      expect(container.querySelector('[data-event-id="e0"]')).not.toBeNull();
 
-      const axis = document.querySelector(".ol-axis") as HTMLElement;
+      const axis = container.querySelector(".ol-axis") as HTMLElement;
       axis.scrollLeft = 30 * 252;
       fireEvent.scroll(axis);
 
       await waitFor(() => {
-        expect(document.querySelector('[data-event-id="e30"]')).not.toBeNull();
+        expect(container.querySelector('[data-event-id="e30"]')).not.toBeNull();
       });
-      expect(document.querySelector('[data-event-id="e0"]')).toBeNull();
+      expect(container.querySelector('[data-event-id="e0"]')).toBeNull();
     } finally {
       restore();
     }
