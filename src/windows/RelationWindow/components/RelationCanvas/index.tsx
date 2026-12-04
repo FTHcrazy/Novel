@@ -52,6 +52,7 @@ import type { RelationGraphDoc } from "@/shared/novel/relation-graph";
 import EntityNode, { type EntityFlowNode } from "../EntityNode";
 import FloatingEdge from "../FloatingEdge";
 import { computeEdgeAnchorShifts } from "./anchor-shifts";
+import { reconcileNodes } from "./reconcile-nodes";
 import { REL_NODE_DND_TYPE } from "../EntityPool";
 import type { GraphPoint, GraphViewport } from "../../utils/graph-doc";
 import { resolveDensity } from "../../utils/graph-density";
@@ -166,10 +167,14 @@ function CanvasInner({
     [doc.nodes, metaOf, plan, positions, selectedId],
   );
 
-  // 拖拽必须走本地状态：受控 nodes 若不接 onNodesChange，拖一次会立刻弹回原位
+  // 拖拽必须走本地状态：受控 nodes 若不接 onNodesChange，拖一次会立刻弹回原位。
+  // 同步时做对账而不是整份替换：拖动一张卡只换那一个节点对象，其余保持引用，
+  // React Flow 与 EntityNode 的 memo 才拦得住（评审 P0-7 / P1-8）。
   const [nodes, setNodes] = useState<EntityFlowNode[]>(derivedNodes);
   useEffect(() => {
-    setNodes(derivedNodes);
+    setNodes((current) =>
+      reconcileNodes(current as EntityFlowNode[], derivedNodes),
+    );
   }, [derivedNodes]);
 
   /** 拖线过程中：手柄常显 + 画布虚线走主题色 */

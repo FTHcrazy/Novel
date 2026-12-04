@@ -409,23 +409,40 @@ export function useGraphDoc(
   // 依赖用 `members` 的引用而不是整份 `memory`：rev / view 变化会换新对象，
   // 拿整份当依赖会让每次提交都重派生整图（200 个节点对象全换一遍）。
   const members = memory?.members ?? null;
-  const memberIds = useMemo(() => (members ? Object.keys(members) : null), [members]);
+  /**
+   * 成员集合的**内容签名**（不是引用）。
+   *
+   * 拖一下节点只改 `members[id] = [x, y, fixed]`，`withMemberPosition` 会换出一个
+   * 新的 members 对象；若派生依赖对象引用，`buildRelationGraph` 就会在每次拖拽
+   * 落手 / 每次平移存视口时全量重建（200 节点约 200ms），重建出来的节点数组再把
+   * React Flow 的 nodes 整个换掉。签名只认「上了哪些节点」，坐标变化不重派生——
+   * 坐标由 positions 单独供给（见下）。
+   *
+   * null 与空串必须分开：`members: null` = 还没有记忆（首次装载，全量上图），
+   * `members: []` = 用户把画布清空了（一张都不上）。二者语义相反。
+   */
+  const memberKey = useMemo(
+    () => (members ? Object.keys(members).join("\u0001") : null),
+    [members],
+  );
 
   const doc = useMemo(() => {
     if (!sourceWorkId || !sourceEntities || !sourceLinks || !sourceSettings) return null;
+    const ids =
+      memberKey === null ? null : memberKey === "" ? [] : memberKey.split("\u0001");
     return buildRelationGraph({
       workId: sourceWorkId,
       entities: sourceEntities,
       links: sourceLinks,
       settings: sourceSettings,
-      members: memberIds,
+      members: ids,
     });
-  }, [source, sourceWorkId, sourceEntities, sourceLinks, sourceSettings, memberIds]);
+  }, [source, sourceWorkId, sourceEntities, sourceLinks, sourceSettings, memberKey]);
 
   /** 记忆里缺坐标的节点（正常情况为 0；播放播种中的首帧会短暂出现） */
   const needFallbackLayout = useMemo(
-    () => !!doc && doc.nodes.some((node) => !memory?.members[node.id]),
-    [doc, memory],
+    () => !!doc && doc.nodes.some((node) => !members?.[node.id]),
+    [doc, members],
   );
 
   const baseDoc = source?.baseDoc;
@@ -434,16 +451,20 @@ export function useGraphDoc(
     return layoutGraphNodes(baseDoc.nodes, baseDoc.edges);
   }, [needFallbackLayout, baseDoc]);
 
+  /**
+   * 坐标快照（只随成员坐标 / 成员集合变）：画布把它与上一帧逐个对账，
+   * 只有真的动了的那一张换新对象（RelationCanvas 的 reconcileNodes）。
+   */
   const positions = useMemo(() => {
     const map = new Map<string, LayoutPoint>();
     if (!doc) return map;
     for (const node of doc.nodes) {
-      const tuple = memory?.members[node.id];
+      const tuple = members?.[node.id];
       if (tuple) map.set(node.id, { x: tuple[0], y: tuple[1] });
       else map.set(node.id, fallbackLayout.get(node.id) ?? { x: 0, y: 0 });
     }
     return map;
-  }, [doc, memory, fallbackLayout]);
+  }, [doc, members, fallbackLayout]);
 
   const addNode = useCallback(
     (id: string, point: GraphPoint) => {

@@ -393,3 +393,53 @@ describe("整理布局：按当前成员重排并立刻落库", () => {
     expect(written.members.e1).not.toEqual(written.members.e2);
   });
 });
+
+describe("坐标与派生解耦（评审 P0-7）", () => {
+  const remembered = JSON.stringify({
+    v: 2,
+    autoSeeded: 1,
+    lc: 1,
+    members: { e1: [10, 20, 1], e2: [30, 40, 1] },
+    rev: 5,
+  });
+
+  it("拖节点 / 存视口只更新坐标，不重建整图（doc 引用不变）", async () => {
+    installApi(remembered);
+    // source 必须稳定（App 里是 useMemo）：每次渲染新建 source 会让派生整体重跑
+    const src = source();
+    const { result } = renderHook(() => useGraphDoc(src));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    const docBefore = result.current.doc;
+    const positionsBefore = result.current.positions;
+
+    act(() => {
+      result.current.moveNode("e1", { x: 99, y: 88 });
+    });
+    expect(result.current.doc).toBe(docBefore);
+    expect(result.current.positions).not.toBe(positionsBefore);
+    expect(result.current.positions.get("e1")).toEqual({ x: 99, y: 88 });
+
+    // 平移 / 缩放结束同样只写视口，不该连带重跑派生
+    const positionsAfterMove = result.current.positions;
+    act(() => {
+      result.current.saveViewport({ k: 1.2, tx: 5, ty: 6 });
+    });
+    expect(result.current.doc).toBe(docBefore);
+    expect(result.current.positions).toBe(positionsAfterMove);
+  });
+
+  it("成员集合真的变了（下图的卡）才重建，并立刻少一个节点", async () => {
+    installApi(remembered);
+    const src = source();
+    const { result } = renderHook(() => useGraphDoc(src));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    const docBefore = result.current.doc;
+    act(() => {
+      result.current.removeNode("e2");
+    });
+    expect(result.current.doc).not.toBe(docBefore);
+    expect(result.current.doc?.nodes.map((node) => node.id)).toEqual(["e1"]);
+  });
+});
