@@ -22,11 +22,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import JSZip from "jszip";
 import { app } from "electron";
 import { getCurrentUserEmail, getUserDataDir, registerUserDbLifecycle } from "../core/db";
 import { getNovelDbPath, isNovelDbReady, novelExec, novelGet } from "./novel-db";
 import { log } from "../core/logger";
+import { buildZipBuffer } from "./novel-zip-writer";
 import {
   buildAutoBackupFilename,
   buildNovelBackupManifest,
@@ -50,22 +50,6 @@ export interface NovelAutoBackupSummary {
   /** 备份时刻（取自文件名，ms） */
   createdAt: number;
   bytes: number;
-}
-
-/**
- * JSZip 的**同步**出包签名。
- *
- * 官方 d.ts 只声明了 `generateAsync`，而退出路径上异步任务不保证跑完
- * （进程可能在 Promise resolve 前就退了）。运行时 `generate` 一直存在
- * （3.x 的 `generateNodeStream` 内部也走它），所以这里只补一条最小签名，
- * 而不是为了类型干净把「退出前必须落盘」的语义改成异步。
- */
-interface SyncZipGenerate {
-  generate(options: {
-    type: "nodebuffer";
-    compression: "DEFLATE";
-    compressionOptions: { level: number };
-  }): Buffer;
 }
 
 /**
@@ -155,8 +139,13 @@ export function pruneAutoBackups(email: string): number {
  * 立刻写一份自动备份。
  *
  * 同步实现（含 zip 压缩）：退出路径上异步任务不保证跑完 —— `will-quit` 之后
- * 进程随时退出，`generateAsync` 的 Promise 可能永远不 resolve，那份包就成了
- * 半个文件。代价是这一下会占住主进程，所以只在「确实到期」时调用。
+ * 进程随时退出，任何 Promise 都可能永远不 resolve，那份包就成了半个文件。
+ * 代价是这一下会占住主进程，所以只在「确实到期」时调用。
+ *
+ * ⚠️ 出包用自研 novel-zip-writer（node zlib）：JSZip 3.0 移除了同步
+ * `generate()`（实测 `This method has been removed in JSZip 3.0`），曾经
+ * 「运行时 generate 一直存在」的假设在 3.x 上不成立，自动备份因此静默
+ * 失败过。恢复（读包）仍走 JSZip.loadAsync —— 读路径 3.x 还在。
  */
 export function createAutoBackup(
   email: string,
@@ -180,22 +169,16 @@ export function createAutoBackup(
     appVersion: app.getVersion(),
   });
 
-  const zip = new JSZip();
-  zip.file(NOVEL_BACKUP_DB_FILE, dbBytes);
-  zip.file(NOVEL_BACKUP_MANIFEST_FILE, JSON.stringify(manifest, null, 2));
-  const syncZip = zip as unknown as SyncZipGenerate;
-  if (typeof syncZip.generate !== "function") {
-    // 打包库换了实现却没人发现的话，自动备份会变成「一直失败且只在日志里」
-    throw new Error("当前 JSZip 没有同步出包能力，自动备份已跳过");
-  }
   // 压缩级别 1（而不是手动导出的 6）：这里跑在主进程同步栈上，大库上 level 6
   // 要卡住界面数秒。自动备份的价值是「一定有」，体积次要 —— 文本 DEFLATE 在
   // level 1 已有 2~3 倍压缩，十份配额的磁盘代价完全可接受。
-  const buffer = syncZip.generate({
-    type: "nodebuffer",
-    compression: "DEFLATE",
-    compressionOptions: { level: 1 },
-  });
+  const buffer = buildZipBuffer(
+    [
+      { name: NOVEL_BACKUP_DB_FILE, data: dbBytes },
+      { name: NOVEL_BACKUP_MANIFEST_FILE, data: Buffer.from(JSON.stringify(manifest, null, 2)) },
+    ],
+    { deflateLevel: 1, timestamp: now },
+  );
 
   const dir = getAutoBackupDir(email);
   fs.mkdirSync(dir, { recursive: true });

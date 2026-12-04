@@ -24,8 +24,11 @@ import fs from "fs";
 import path from "path";
 import { getCurrentUserEmail, getUserDataDir, registerUserDbLifecycle } from "../core/db";
 import { log } from "../core/logger";
+import { ensureChapterFts } from "./novel-fts";
 
 let novelDb: Database.Database | null = null;
+// FTS5 章节索引就绪旗标：随每次 switchNovelDb 重建（换用户即换库，状态跟着走）
+let chapterFtsReady = false;
 
 /**
  * 编辑器会话标记键（崩溃恢复）：running = 会话进行中；非 running = 上次正常关闭。
@@ -868,7 +871,18 @@ export function switchNovelDb(email: string): void {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   novelDb = new Database(dbPath);
   initializeNovelDb(novelDb);
+  // P2-17：FTS5 全书检索索引。能力探测失败（SQLite 未编 FTS5/trigram）只降级
+  // 记日志，检索 handler 会落回 instr 全扫 —— 不能让建索引失败挡住登录。
+  chapterFtsReady = ensureChapterFts(novelDb);
+  if (!chapterFtsReady) {
+    log("warn", "novel", "novel-db", "FTS5 索引不可用，全书检索回退 instr 全扫");
+  }
   log("info", "main", "novel-db", `novel.db 已就绪: ${dbPath}`);
+}
+
+/** FTS5 章节索引是否就绪（novel-search-book 据此选 FTS 路径或 instr 回退） */
+export function isChapterFtsReady(): boolean {
+  return chapterFtsReady && novelDb !== null;
 }
 
 /** 获取 novel.db 实例（用户库未初始化时抛错） */

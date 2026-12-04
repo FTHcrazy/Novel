@@ -328,7 +328,7 @@ export default function RecycleBinPage({ onBack }: RecycleBinPageProps) {
             · 恢复卷会连同「同批删除」的章节一起带回；删卷之前单独删掉的章节仍留在回收站。
           </p>
           <p className="rb-page__rule">
-            · 原来的位置已被占用时，恢复的章节落到同级末尾，不会打乱已有的章节顺序。
+            · 恢复的卷 / 章回到原来的位置，原位之后的条目依次顺延，不会排到末尾。
           </p>
           <p className="rb-page__rule">
             · 恢复的作品直接回到书架；超过保留期的条目在进入本页时自动清理，并给出提示。

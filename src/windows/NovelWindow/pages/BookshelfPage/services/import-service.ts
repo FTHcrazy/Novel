@@ -10,6 +10,7 @@
 
 import type { NovelBundleDTO } from "@/shared/types/electron";
 import { type WorkNumberingRule } from "@/shared/novel/constants";
+import { UNNAMED_VOLUME } from "@/shared/novel/plain-text";
 import { saveWorkNumberingRule } from "@/shared/novel/work-numbering";
 import { createShelfId } from "./bookshelf-service";
 import { formatNumberedLabel } from "../bookshelf-utils";
@@ -161,7 +162,9 @@ export async function commitImport(
   const sourceVolumes = parsed.volumes.length > 0 ? parsed.volumes : [{ name: "正文" }];
   const volumes = sourceVolumes.map((volume, index) => ({
     id: createShelfId("v"),
-    name: volume.name || `第${index + 1}卷`,
+    // 裸序号卷（txt 里只有「第一卷」没有卷名）剥完为空串：落「未命名卷」，
+    // 展示层对未命名卷只显示派生的「第N卷」，不出现「第一卷 · 第1卷」式叠名
+    name: volume.name || UNNAMED_VOLUME,
     sort: index + 1,
   }));
 

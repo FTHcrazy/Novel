@@ -42,6 +42,23 @@ export function stripChapterNumbering(title: string): string {
   return title.replace(CHAPTER_NUM_RE, "").replace(LEADING_SEP_RE, "").trim();
 }
 
+/**
+ * 卷标记前缀（捕获式）：第N卷 / 卷N / N卷 / Volume N / Book N。
+ *
+ * 与章节同理（1.34.0 剥章号、本版补卷号）：界面侧卷头会按 sort 派生
+ * 「第N卷 · 自定义名」前缀，导入的「第一卷 斩落金锁听玄音」若整行入库，
+ * 展示就变成「第一卷 · 第一卷 斩落金锁听玄音」——序号重复两遍。
+ * 这里剥掉序号只留卷名；整行只有序号（裸「第一卷」）时剥完为空串，
+ * 由落库方回落到「未命名卷」，展示恰好只剩派生的「第N卷」。
+ */
+const VOLUME_NUM_RE =
+  /^\s*(?:第\s*[零〇一二三四五六七八九十百千万兩两貳參肆伍陸柒捌玖拾佰仟萬0-9０-９]+\s*卷|卷\s*[零〇一二三四五六七八九十百千万兩两0-9０-９]+|(?:第\s*)?[0-9０-９]+\s*卷|(?:volume|book)\s*[0-9０-９]+)\s*/i;
+
+/** 剥离卷标记前缀，返回纯卷名（无前缀时原样返回；裸序号卷返回空串） */
+export function stripVolumeNumbering(name: string): string {
+  return name.replace(VOLUME_NUM_RE, "").replace(LEADING_SEP_RE, "").trim();
+}
+
 /** 从标题集合里统计出的章节序号规则 */
 export interface DetectedNumbering {
   /** 出现最多的后缀字（章 / 回 / 节 / 集；Chapter N 记「章」） */
@@ -254,25 +271,27 @@ export function parseTxtBook(text: string): ParsedBook {
   for (const raw of rawLines) {
     // ① 卷标题
     if (isVolumeTitle(raw)) {
-      const name = normalizeTitle(raw);
-      if (volumes[currentVolume]?.name === name) {
-        // 相邻同名卷折叠
-        lastTitle = name;
+      const rawName = normalizeTitle(raw);
+      if (volumes[currentVolume]?.name === rawName) {
+        // 相邻同名卷折叠（比较原始行：剥序号后多个卷都可能得到同名）
+        lastTitle = rawName;
         continue;
       }
-      volumes.push({ name });
+      // 序号不进卷名（与章号同口径）：展示层按 sort 派生「第N卷 · 」前缀，
+      // txt 自带的「第一卷」整行入库会重复展示成「第一卷 · 第一卷 …」
+      volumes.push({ name: stripVolumeNumbering(rawName) });
       currentVolume = volumes.length - 1;
 
       // 卷标记前攒下的前言：并入这个真实卷，并抹掉临时默认卷
       if (preambleChapter !== null && currentChapter === preambleChapter) {
         const chapter = chapters[preambleChapter];
-        chapter.title = `${name} · 序`;
+        chapter.title = `${rawName} · 序`;
         chapter.volumeIndex = currentVolume;
         preambleChapter = null;
       }
       // 开新卷后必须关闭当前章：否则上一卷的最后一章会被续写
       currentChapter = -1;
-      lastTitle = name;
+      lastTitle = rawName;
       continue;
     }
 

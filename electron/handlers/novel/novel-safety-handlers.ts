@@ -68,6 +68,7 @@ import {
   type NovelBackupManifest,
 } from "../../novel/novel-safety-utils";
 import { log } from "../../core/logger";
+import { broadcastTrashChanged } from "./novel-handlers-shared";
 
 /** 恢复成功后广播：各 novel 域窗口据此丢弃内存态（正文 / 行囊 / 关系图） */
 export const NOVEL_DATA_REPLACED_EVENT = "novel-data-replaced";
@@ -129,27 +130,46 @@ interface NovelTrashListResult {
  */
 
 /**
- * 恢复时的落位：原位没被占就回原位，被占了就排到同级末尾。
+ * 恢复时的落位：**原位插回**，同级在架条目整体顺延。
  *
- * 软删除期间渲染层会把剩余卷章重排成紧凑序号（删一章，后面的章号整体前移），
- * 所以「原 sort」很可能已经被别的行占了。直接写回原值会出现两章同号，
- * 章节目录的先后顺序就变成不确定的（我们除 sort 之外没有别的顺序保证）。
+ * 软删除期间渲染层会把剩余卷 / 章重排成紧凑序号（删「第一卷」，「第二卷」
+ * 补到 sort=1），恢复项的原 sort 几乎必然被占。旧实现遇占位就把恢复项排到
+ * 同级末尾 —— 实测「恢复第一卷」落到全书最后一卷（sort=9），用户的体感是
+ * 「恢复了但没效果」。
+ *
+ * 现改为一次性交错落位（P2-15 同范式：读一轮、内存算好、批量写回）：
+ * - 恢复项按**原 sort** 回原位（同批多条按原相对顺序依次插空）；
+ * - 在架条目原 sort ≥ 恢复项原 sort 的，按插入数顺延，相对顺序不变；
+ * - 全程无同号：恢复项落 `原sort + 前面插了几条同批`，在架行落
+ *   `原sort + ≤它的恢复项条数`（恢复项自身占位让它在恢复项之后一位）。
+ *
+ * 调用方保证 `restored` 行此刻仍是软删状态（deleted_at 非空），本函数
+ * 顺手把它们放出（deleted_at = NULL）——在架集合的统计因此天然不含恢复项。
  */
-function pickRestoreSort(
+function restoreIntoSort(
   table: "novel_chapters" | "novel_volumes",
   scope: { column: "work_id" | "volume_id"; value: string },
-  sort: number,
-): number {
-  const taken = novelGet(
-    `SELECT 1 AS hit FROM ${table} WHERE ${scope.column} = ? AND sort = ? AND deleted_at IS NULL LIMIT 1`,
-    [scope.value, sort],
-  );
-  if (!taken) return sort;
-  const row = novelGet(
-    `SELECT COALESCE(MAX(sort), 0) + 1 AS next FROM ${table} WHERE ${scope.column} = ? AND deleted_at IS NULL`,
+  restored: Array<{ id: string; sort: number }>,
+): void {
+  if (restored.length === 0) return;
+  const ordered = [...restored].sort((a, b) => a.sort - b.sort);
+  const live = novelAll(
+    `SELECT id, sort FROM ${table} WHERE ${scope.column} = ? AND deleted_at IS NULL ORDER BY sort`,
     [scope.value],
-  ) as { next?: number } | undefined;
-  return Number(row?.next) || 1;
+  ) as Array<{ id: string; sort: number }>;
+  for (const row of live) {
+    const shift = ordered.filter((item) => item.sort <= row.sort).length;
+    if (shift > 0) {
+      novelRun(`UPDATE ${table} SET sort = ? WHERE id = ?`, [row.sort + shift, row.id]);
+    }
+  }
+  for (let index = 0; index < ordered.length; index += 1) {
+    const item = ordered[index]!;
+    novelRun(`UPDATE ${table} SET deleted_at = NULL, sort = ? WHERE id = ?`, [
+      item.sort + index,
+      item.id,
+    ]);
+  }
 }
 
 /**
@@ -168,43 +188,17 @@ function restoreVolume(id: string): boolean {
     ) as { work_id: string; sort: number; deleted_at: number } | undefined;
     if (!volume) return false;
     const batch = Number(volume.deleted_at);
-    novelRun("UPDATE novel_volumes SET deleted_at = NULL, sort = ? WHERE id = ?", [
-      pickRestoreSort(
-        "novel_volumes",
-        { column: "work_id", value: volume.work_id },
-        volume.sort,
-      ),
-      id,
+    // 卷本体原位插回（在架卷整体顺延），同批章节随后同样原位插回
+    restoreIntoSort("novel_volumes", { column: "work_id", value: volume.work_id }, [
+      { id, sort: volume.sort },
     ]);
     const children = novelAll(
       "SELECT id, sort FROM novel_chapters WHERE volume_id = ? AND deleted_at = ? ORDER BY sort",
       [id, batch],
     ) as Array<{ id: string; sort: number }>;
-    // 批量占位一次算好（P2-15 消 N+1）：旧实现每章跑 2 条查询（占位探测 +
-    // MAX+1），百章的卷恢复就是 200 条；这里改为读一次现有占位 + 一次 MAX，
-    // 循环内只做内存判断，语义与逐章探测一致（刚放回的章也占位）
-    const occupied = new Set(
-      (
-        novelAll(
-          "SELECT sort FROM novel_chapters WHERE volume_id = ? AND deleted_at IS NULL",
-          [id],
-        ) as Array<{ sort: number }>
-      ).map((row) => row.sort),
-    );
-    const maxRow = novelGet(
-      "SELECT COALESCE(MAX(sort), 0) + 1 AS next FROM novel_chapters WHERE volume_id = ? AND deleted_at IS NULL",
-      [id],
-    ) as { next?: number } | undefined;
-    let nextSort = Number(maxRow?.next) || 1;
-    for (const chapter of children) {
-      let sort = chapter.sort;
-      if (occupied.has(sort)) sort = nextSort++;
-      occupied.add(sort);
-      novelRun("UPDATE novel_chapters SET deleted_at = NULL, sort = ? WHERE id = ?", [
-        sort,
-        chapter.id,
-      ]);
-    }
+    restoreIntoSort("novel_chapters", { column: "volume_id", value: id }, children);
+    // 卷回到编辑器可见的内存里靠广播：编辑器 bundle 不重载就还是删卷后的快照
+    broadcastTrashChanged();
     return true;
   });
   return apply() === true;
@@ -233,24 +227,15 @@ function restoreChapter(id: string): boolean {
       [chapter.volume_id],
     ) as { work_id: string; sort: number } | undefined;
     if (parent) {
-      novelRun("UPDATE novel_volumes SET deleted_at = NULL, sort = ? WHERE id = ?", [
-        pickRestoreSort(
-          "novel_volumes",
-          { column: "work_id", value: parent.work_id },
-          parent.sort,
-        ),
-        chapter.volume_id,
+      restoreIntoSort("novel_volumes", { column: "work_id", value: parent.work_id }, [
+        { id: chapter.volume_id, sort: parent.sort },
       ]);
     }
 
-    novelRun("UPDATE novel_chapters SET deleted_at = NULL, sort = ? WHERE id = ?", [
-      pickRestoreSort(
-        "novel_chapters",
-        { column: "volume_id", value: chapter.volume_id },
-        chapter.sort,
-      ),
-      id,
+    restoreIntoSort("novel_chapters", { column: "volume_id", value: chapter.volume_id }, [
+      { id, sort: chapter.sort },
     ]);
+    broadcastTrashChanged();
     return true;
   });
   return apply() === true;
@@ -597,9 +582,10 @@ export function registerNovelSafetyHandlers(): void {
    * ── 从回收站恢复 ──
    *
    * 各类共用一个通道，按 kind 分派（`novel-trash-restore(kind, id)`）。
-   * 作品只清标记（其大纲 project 同批恢复）；卷 / 章还要处理「原位是否被占」，
-   * 见 pickRestoreSort。任何一类都**不重建数据**：正文、快照、大纲六表全都
-   * 还在库里 —— 恢复只是清掉 deleted_at。
+   * 作品只清标记（其大纲 project 同批恢复）；卷 / 章恢复后**原位插回**
+   * （见 restoreIntoSort），并广播 trash-changed 让常驻挂载的编辑器重载
+   * bundle。任何一类都**不重建数据**：正文、快照、大纲六表全都还在库里 ——
+   * 恢复只是清掉 deleted_at。
    */
   ipcMain.handle("novel-trash-restore", (_event, kind: string, id: string) => {
     if (kind === "work") {
@@ -618,7 +604,11 @@ export function registerNovelSafetyHandlers(): void {
         );
         return true;
       });
-      return apply();
+      const ok = apply();
+      // 恢复成功必须广播：编辑器常驻挂载，重开同一本书不重载 bundle，
+      // 不广播则恢复出来的作品在编辑器里「看不见」（见 broadcastTrashChanged）
+      if (ok) broadcastTrashChanged();
+      return ok;
     }
     if (kind === "volume") return restoreVolume(id);
     if (kind === "chapter") return restoreChapter(id);

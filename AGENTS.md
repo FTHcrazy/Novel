@@ -78,7 +78,7 @@ Electron 双进程：渲染进程（React）↔ IPC ↔ 主进程（Node），�
 | 根 | `main.ts` / `preload.ts` / `window-entries.ts` | **只留这三个**：vite `entry` 与 `package.json` 的 `main` 绑死在这里，移动即断启动 |
 | `core/` | `db.ts`（宿主库连接）、`logger.ts` / `log-format.ts`、`user-paths.ts`、`app-protocol-cache.ts`、`httpSession.ts` | 不含任何单一业务域的表与规则 |
 | `core/window/` | `windowManager.ts` / `window-pending.ts` / `window-send-options.ts` / `close-guard.ts` | 不含业务 IPC |
-| `novel/` | `novel-db.ts` / `novel-template.ts` / `novel-safety-utils.ts` / `novel-links-events.ts` | 不 import 其它域的库 |
+| `novel/` | `novel-db.ts` / `novel-template.ts` / `novel-safety-utils.ts` / `novel-links-events.ts` / `novel-fts.ts`（全书检索 FTS5：trigram DDL + MATCH 纯函数，无 native 依赖可直测）/ `novel-zip-writer.ts`（同步 ZIP 写包器：退出路径备份用，JSZip 3.x 无同步 API，vitest 与 loadAsync 往返互测） | 不 import 其它域的库 |
 | `map/` | `map-db.ts` / `map-utils.ts` | 不 import 其它域的库 |
 | `ai/` | `ai-db.ts` / `ai-stream-token.ts` | 模型调用实现放 `handlers/ai/` |
 | `handlers/<域>/` | IPC handler，分 `novel/` `map/` `ai/` `system/` 四组 | 业务纯函数提到对应域目录，便于单测 |

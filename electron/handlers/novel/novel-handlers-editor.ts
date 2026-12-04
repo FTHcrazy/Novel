@@ -8,8 +8,11 @@
 import type { NovelWorkRow, NovelVolumeRow, NovelChapterRow, NovelSnapshotRow, NovelNoteRow, NovelOutlineEntryRow, NovelEntityRow, NovelLinkRow, NovelSettingCategoryRow, NovelSettingLevelRow, NovelSettingLevelDto, NovelRecoveryDto, NovelBundleDto } from "./novel-handlers-shared";
 import { SNAPSHOT_KEEP, MANUAL_SNAPSHOT_KEEP, SEARCH_MAX_HITS, SEARCH_KEYWORD_MAX, SNAPSHOT_DELTA_WORDS, SNAPSHOT_INTERVAL_MS, SESSION_KEY, createId, parseAliases, isEntryStatus, DEFAULT_SUB_PATTERN, isSettingKind, isCarryDir, setConfig, getConfigValue, logUsage, toChapterDto, toEntityDto, toLinkDto } from "./novel-handlers-shared";
 import { ipcMain } from "electron";
+import { log } from "../../core/logger";
 import { novelAll as dbAll, novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { decodeSnapshotContent, encodeSnapshotContent } from "../../novel/novel-snapshot-codec";
+import { buildFtsMatchQuery, canUseFts, rebuildChapterFts } from "../../novel/novel-fts";
+import { isChapterFtsReady } from "../../novel/novel-db";
 import { buildSearchSnippet, countTextOccurrences } from "../../../src/shared/novel/search-text";
 import type { NovelSearchHitDTO } from "../../../src/shared/types/electron";
 
@@ -376,7 +379,22 @@ export function registerNovelEditorHandlers(): void {
         logUsage("chapter_save", { chapterId: id, delta, words: wordCount });
         return true;
       });
-      return save() === true;
+      try {
+        return save() === true;
+      } catch (error) {
+        // 2026-12-03 实机事故：FTS 索引页损坏时，UPDATE 触发 `au` 触发器写索引
+        // 会抛 `database disk image is malformed` —— 用户看到的是「保存失败」，
+        // 但正文表毫发无损，坏的只是派生索引。在这里 rebuild 一次再重试，
+        // 用户体感是「这一次保存慢几秒」而不是「保存失败」。
+        if (error instanceof Error && error.message.includes("database disk image is malformed")) {
+          log("warn", "novel", "novel-db", "章节保存触发 FTS 索引损坏，自动 rebuild 后重试", {
+            chapterId: id,
+          });
+          rebuildChapterFts(getDb());
+          return save() === true;
+        }
+        throw error;
+      }
     },
   );
 
@@ -396,11 +414,49 @@ export function registerNovelEditorHandlers(): void {
     (_event, workId: string, keyword: string): NovelSearchHitDTO[] => {
       const needle = String(keyword ?? "").trim().slice(0, SEARCH_KEYWORD_MAX);
       if (!needle || !workId || !isNovelDbReady()) return [];
-      const rows = dbAll(
-        `SELECT id, title, content FROM novel_chapters
-          WHERE work_id = ? AND deleted_at IS NULL AND instr(content, ?) > 0`,
-        [workId, needle],
-      ) as Array<{ id: string; title: string; content: string }>;
+      type SearchRow = { id: string; title: string; content: string };
+      const searchByInstr = (): SearchRow[] =>
+        dbAll(
+          `SELECT id, title, content FROM novel_chapters
+            WHERE work_id = ? AND deleted_at IS NULL AND instr(content, ?) > 0`,
+          [workId, needle],
+        ) as SearchRow[];
+      // P2-17：命中章的圈定下推 FTS5（trigram 全等子串，与 instr 同口径），
+      // 主进程不再为一次搜索全扫正文；处数与片段仍在主进程算完（只对命中的
+      // ≤200 章做），渲染层契约不变。短词（<3 字）或 FTS 不可用走 instr 全扫。
+      //
+      // ⚠️ MATCH 左侧必须是**完整表名**——FTS5 不接受别名（`f MATCH ?` 会报
+      // `no such column: f`，实机踩过坑）；ORDER BY rank 用的是 FTS5 bm25，
+      // 只决定超 200 命中时谁留下，最终排序仍按处数倒序。
+      const searchByFts = (): SearchRow[] =>
+        dbAll(
+          `SELECT c.id, c.title, c.content
+            FROM novel_chapters_fts
+            JOIN novel_chapters c ON c.rowid = novel_chapters_fts.rowid
+            WHERE novel_chapters_fts MATCH ? AND c.work_id = ? AND c.deleted_at IS NULL
+            ORDER BY rank
+            LIMIT ?`,
+          [buildFtsMatchQuery(needle), workId, SEARCH_MAX_HITS],
+        ) as SearchRow[];
+      // FTS 查询异常（索引损坏 / SQLite 差异）降级回 instr —— 检索是高频链路，
+      // 绝不能把 SQL 异常抛成渲染层未处理的 Promise 拒绝（实机踩过坑）
+      const rows =
+        canUseFts(needle) && isChapterFtsReady()
+          ? (() => {
+              try {
+                return searchByFts();
+              } catch (error) {
+                log(
+                  "warn",
+                  "novel",
+                  "novel-search-book",
+                  "FTS 检索异常，降级 instr 全扫",
+                  { reason: error instanceof Error ? error.message : String(error) },
+                );
+                return searchByInstr();
+              }
+            })()
+          : searchByInstr();
       return rows
         .map((row) => ({
           chapterId: row.id,

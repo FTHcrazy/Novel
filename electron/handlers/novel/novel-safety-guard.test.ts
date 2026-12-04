@@ -42,6 +42,18 @@ const BACKUP_SERVICE = readFileSync(
   resolve(process.cwd(), "electron/novel/novel-backup-service.ts"),
   "utf8",
 );
+const SHARED = readFileSync(
+  resolve(process.cwd(), "electron/handlers/novel/novel-handlers-shared.ts"),
+  "utf8",
+);
+const WORKS = readFileSync(
+  resolve(process.cwd(), "electron/handlers/novel/novel-handlers-works.ts"),
+  "utf8",
+);
+const CHAPTERS = readFileSync(
+  resolve(process.cwd(), "electron/handlers/novel/novel-handlers-chapters.ts"),
+  "utf8",
+);
 
 /** 截取某个 ipcMain.handle 通道的回调体（到下一个 `ipcMain.handle` 为止） */
 function channelBody(source: string, channel: string): string {
@@ -156,12 +168,53 @@ describe("卷 / 章的删除兜底（守卫）", () => {
     expect(body).toContain("[id, batch]");
   });
 
-  it("恢复时原位置被占就落末位：否则两章同号，目录顺序变得不确定", () => {
-    const start = SAFETY.indexOf("function pickRestoreSort");
-    const body = SAFETY.slice(start, SAFETY.indexOf("function restoreVolume"));
-    expect(start).toBeGreaterThan(-1);
-    expect(body).toContain("AND sort = ? AND deleted_at IS NULL");
-    expect(body).toContain("COALESCE(MAX(sort), 0) + 1");
+  it("恢复原位插回：原位被占时顺延在架条目，不许把恢复项甩到同级末尾（实机教训）", () => {
+    // 2026-12-03 实机事故：删卷后渲染层把剩余卷紧凑重排，原 sort 必然被占，
+    // 旧实现「被占就排末尾」让恢复的第一卷落到全书最后一卷（sort=9），
+    // 用户体感是「恢复了但没效果」。现必须原位插回 + 在架条目整体顺延。
+    expect(SAFETY).toContain("function restoreIntoSort");
+    const start = SAFETY.indexOf("function restoreIntoSort");
+    const end = SAFETY.indexOf("function restoreVolume");
+    const body = SAFETY.slice(start, end);
+    // 在架集合不含恢复项（恢复项此刻仍软删），按原 sort 升序交错落位
+    expect(body).toContain("AND deleted_at IS NULL ORDER BY sort");
+    expect(body).toContain("item.sort <= row.sort");
+    // 恢复项放出的唯一入口：deleted_at 置空与落位同一条 UPDATE
+    expect(body).toContain("SET deleted_at = NULL, sort = ?");
+    // 旧「排末尾」实现不许回来：MAX(sort)+1 兜底就是甩尾
+    expect(body).not.toContain("COALESCE(MAX(sort), 0) + 1");
+    // 卷与章两条恢复路径都走原位插回
+    expect(SAFETY.slice(SAFETY.indexOf("function restoreVolume"))).toContain(
+      "restoreIntoSort(\"novel_volumes\"",
+    );
+    expect(SAFETY.slice(SAFETY.indexOf("function restoreVolume"))).toContain(
+      "restoreIntoSort(\"novel_chapters\"",
+    );
+  });
+
+  it("恢复 / 彻底删除后必须广播：编辑器常驻挂载，不广播则内存还是删前快照（实机教训）", () => {
+    // 2026-12-04 实机报障：恢复卷后编辑器里「看不见」——数据已回库，
+    // 但 NovelPage 常驻挂载（App.tsx 只隐藏不卸载），重开同一本书不重载
+    // bundle。广播出口只此一份（事件名 / 载荷形状唯一产地）。
+    expect(SHARED).toContain('windowManager.broadcast("novel-work-changed"');
+    expect(SHARED).toContain('reason: "trash-changed"');
+    // ⚠️ 载荷不许带 workId：该通道的行囊 / 关系图窗口按 workId 识别
+    // 「绑定上下文」，带 workId 会被误绑定到恢复的作品上
+    expect(SHARED).not.toMatch(/broadcast\("novel-work-changed",\s*\{[^}]*workId/);
+    // 三条恢复分支（作品 / 卷 / 章）都要广播
+    const volBody = SAFETY.slice(
+      SAFETY.indexOf("function restoreVolume"),
+      SAFETY.indexOf("function restoreChapter"),
+    );
+    expect(volBody).toContain("broadcastTrashChanged()");
+    const chBody = SAFETY.slice(SAFETY.indexOf("function restoreChapter"));
+    expect(chBody).toContain("broadcastTrashChanged()");
+    expect(channelBody(SAFETY, "novel-trash-restore")).toContain(
+      "broadcastTrashChanged()",
+    );
+    // 彻底删除同样要广播（入口在回收站 / 书架侧，编辑器无从感知这次删除）
+    expect(WORKS).toContain("broadcastTrashChanged()");
+    expect(CHAPTERS).toContain("broadcastTrashChanged()");
   });
 
   it("老库补卷 / 章的 deleted_at（逐表 pragma 探测后 ALTER）", () => {
@@ -238,6 +291,19 @@ describe("自动备份的顺序约束（守卫）", () => {
     const rename = BACKUP_SERVICE.indexOf("renameSync(temp, target)");
     const prune = BACKUP_SERVICE.indexOf("pruneAutoBackups(email)");
     expect(prune).toBeGreaterThan(rename);
+  });
+
+  it("自动备份出包不用 JSZip（3.x 已移除同步 generate，曾是静默失败的根因）", () => {
+    // 2026-12-03 事故：JSZip 3.0 移除了同步 `generate()`，而退出路径必须
+    // 同步出包（Promise 不保证 resolve），备份从此一直失败且只在日志里。
+    // 改为自研 novel-zip-writer（node zlib + 手写容器，vitest 有往返互测）。
+    const code = BACKUP_SERVICE.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+    expect(code).not.toContain("JSZip");
+    expect(BACKUP_SERVICE).toContain("buildZipBuffer(");
+    expect(BACKUP_SERVICE).toContain('from "./novel-zip-writer"');
+    // 同步语义不许退化成异步：退出路径上的 Promise 等于半个备份文件
+    expect(code).not.toContain("generateAsync");
+    expect(code).not.toContain("await ");
   });
 
   it("退出路径先备份再关库（关库后读不到库，备份会静默产空包）", () => {

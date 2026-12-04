@@ -6,7 +6,7 @@
  */
 
 import type { NovelVolumeDto, NovelChapterDto, ChapterOrderUpdate, VolumeOrderUpdate } from "./novel-handlers-shared";
-import { isChapterStatus } from "./novel-handlers-shared";
+import { isChapterStatus, broadcastTrashChanged } from "./novel-handlers-shared";
 import { ipcMain } from "electron";
 import { novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { log } from "../../core/logger";
@@ -385,6 +385,8 @@ export function registerNovelChapterHandlers(): void {
       dbRun("DELETE FROM novel_volumes WHERE id = ?", [id]);
     });
     apply();
+    // 编辑器常驻挂载，不广播则内存里还挂着这卷（见 broadcastTrashChanged）
+    broadcastTrashChanged();
     return true;
   });
 

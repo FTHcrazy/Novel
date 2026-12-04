@@ -33,6 +33,14 @@ interface VolumeNodeProps {
    * 锚点 DOM，共享 Popconfirm 由 ChapterTree 渲染，行内不挂浮层）。
    */
   onRequestDelete: (volumeId: string, anchor: HTMLElement | null) => void;
+  /**
+   * 卷行被悬停时上报（完整展示名 + 行元素），由列表容器渲染**唯一**的
+   * 完整卷名 Tooltip（与章行同范式：§6.1.2「超长虚拟化列表行」例外，
+   * 行内不挂浮层组件）。
+   */
+  onTitleHover?: (title: string, el: HTMLElement | null) => void;
+  /** 悬停结束（离开行）：容器据此收起完整卷名 Tooltip */
+  onTitleHoverEnd?: () => void;
 }
 
 /**
@@ -63,6 +71,8 @@ export default function VolumeNode({
   onRenameVolume,
   onCreateChapter,
   onRequestDelete,
+  onTitleHover,
+  onTitleHoverEnd,
 }: VolumeNodeProps) {
   // 卷名编辑：双击进入（本组件局部交互，含 IME 守卫）
   const [nameEditing, setNameEditing] = useState(false);
@@ -142,7 +152,8 @@ export default function VolumeNode({
         }`}
         aria-expanded={open}
         aria-label={`${displayName}：${open ? "收起" : "展开"}本卷的章节`}
-        title="单击展开/收起 · 双击卷名重命名 · 拖拽重排"
+        onMouseEnter={(event) => onTitleHover?.(displayName, event.currentTarget)}
+        onMouseLeave={onTitleHoverEnd}
         onClick={onToggleOpen}
       >
         {open ? (
@@ -152,7 +163,6 @@ export default function VolumeNode({
         )}
         <span
           className="nv-volume__name"
-          title="双击修改卷名"
           onDoubleClick={(event) => {
             event.stopPropagation();
             startNameEdit();

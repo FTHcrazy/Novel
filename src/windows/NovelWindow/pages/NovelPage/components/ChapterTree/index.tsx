@@ -298,10 +298,20 @@ export default function ChapterTree({
       if (!pos) return;
       const under = document.elementFromPoint(pos.x, pos.y);
       // 热区是整行：elementFromPoint 可能落在字数列 / 序号上，向上找行根
-      const row =
+      // 卷行同样续显：卷头根是 .nv-volume__head，完整名在 .nv-volume__name
+      const chapterRow =
         under instanceof HTMLElement ? under.closest<HTMLElement>(".nv-chapter__row") : null;
-      const titleEl = row?.querySelector<HTMLElement>(".nv-chapter__title");
-      if (row && titleEl) showTitleTip(titleEl.textContent ?? "", row);
+      if (chapterRow) {
+        const titleEl = chapterRow.querySelector<HTMLElement>(".nv-chapter__title");
+        if (titleEl) showTitleTip(titleEl.textContent ?? "", chapterRow);
+        return;
+      }
+      const volumeHead =
+        under instanceof HTMLElement ? under.closest<HTMLElement>(".nv-volume__head") : null;
+      if (volumeHead) {
+        const nameEl = volumeHead.querySelector<HTMLElement>(".nv-volume__name");
+        if (nameEl) showTitleTip(nameEl.textContent ?? "", volumeHead);
+      }
     }, 180);
   }, [hideTitleTip, showTitleTip]);
 
@@ -679,6 +689,8 @@ export default function ChapterTree({
                   onRenameVolume={onRenameVolume}
                   onCreateChapter={onCreateChapterInVolume}
                   onRequestDelete={handleRequestDeleteVolume}
+                  onTitleHover={showTitleTip}
+                  onTitleHoverEnd={hideTitleTip}
                 />
               ) : (
                 <ChapterTreeItem

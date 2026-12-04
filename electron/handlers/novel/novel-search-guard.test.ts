@@ -42,6 +42,9 @@ const ELECTRON_TYPES = read("src/shared/types/electron.d.ts");
 const SEARCH_ACTIONS = read(
   "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelSearchActions.ts",
 );
+// P2-17：检索下推 FTS5 —— 索引 DDL 在 novel-fts，就绪旗标接线在 novel-db
+const FTS = read("electron/novel/novel-fts.ts");
+const NOVEL_DB = read("electron/novel/novel-db.ts");
 
 /** 去注释：反向断言（not.toContain）在此之前必须先剥掉，否则会被注释里的旧写法骗到（AGENTS §6.6） */
 function stripComments(source: string): string {
@@ -79,8 +82,79 @@ describe("全书检索守卫（P2-12）", () => {
 
   it("匹配用 instr() 全等子串，不用 LIKE", () => {
     const body = searchHandlerBody();
+    // instr 保留为回退路径（短词 <3 字 / FTS 不可用）
     expect(body).toContain("instr(content, ?) > 0");
     expect(body).not.toContain("LIKE");
+  });
+
+  it("命中章圈定下推 FTS5（P2-17：主进程不再为一次搜索全扫正文）", () => {
+    const body = searchHandlerBody();
+    // FTS 路径在 handler 里成对出现：能力判定 + MATCH 查询
+    expect(body).toContain("canUseFts(needle)");
+    expect(body).toContain("isChapterFtsReady()");
+    expect(body).toContain("buildFtsMatchQuery(needle)");
+    // ⚠️ MATCH 左侧必须用完整表名：FTS5 不接受别名（`f MATCH ?` 报
+    // `no such column: f`，实机踩过坑——三字检索静默失败）
+    expect(body).toContain("FROM novel_chapters_fts");
+    expect(body).toContain("novel_chapters_fts MATCH ?");
+    expect(body).not.toMatch(/\bf MATCH\b/);
+    // FTS 只圈候选（LIMIT 封顶），处数/片段口径仍走原有纯函数
+    expect(body).toContain("LIMIT ?");
+  });
+
+  it("FTS 查询异常必须降级 instr，不能抛成渲染层未处理拒绝（实机教训）", () => {
+    const body = searchHandlerBody();
+    expect(body).toContain("searchByFts()");
+    expect(body).toContain("searchByInstr()");
+    // try { searchByFts } catch 降级：兜底日志 + 回退查询
+    const tryAt = body.indexOf("try {");
+    const catchAt = body.indexOf("} catch (error)");
+    expect(tryAt).toBeGreaterThan(-1);
+    expect(catchAt).toBeGreaterThan(tryAt);
+    expect(body.slice(catchAt)).toContain("searchByInstr()");
+    expect(body.slice(catchAt)).toContain("降级 instr 全扫");
+  });
+
+  it("FTS 索引三件套齐全：trigram 分词 + 触发器随写维护 + 就绪旗标接线", () => {
+    // trigram 才有「全等子串」语义；unicode61 会把整段中文当一个 token
+    expect(FTS).toContain("tokenize='trigram'");
+    // external content：正文不落两份，索引只存分词
+    expect(FTS).toContain("content='novel_chapters'");
+    // 三触发器随写维护（保存 / 删除 / 回收站物理清理都不漂移）
+    expect(FTS).toContain("novel_chapters_fts_ai AFTER INSERT");
+    expect(FTS).toContain("novel_chapters_fts_au AFTER UPDATE");
+    expect(FTS).toContain("novel_chapters_fts_ad AFTER DELETE");
+    // 启动接线：建索引失败只降级回 instr，不能挡住登录
+    expect(NOVEL_DB).toContain("chapterFtsReady = ensureChapterFts(novelDb)");
+    expect(NOVEL_DB).toContain("export function isChapterFtsReady()");
+    expect(NOVEL_DB).toContain("FTS5 索引不可用，全书检索回退 instr 全扫");
+  });
+
+  it("FTS 启动自愈：计数对账之外还要 integrity-check（实机教训：计数一致 ≠ 索引健康）", () => {
+    // 2026-12-03 事故：索引页损坏但行数对得上，计数对账放行了，结果章节
+    // 保存触发 `au` 触发器就报 malformed —— 启动时必须深度校验并自愈。
+    expect(FTS).toContain("VALUES('integrity-check')");
+    // 校验不过 → rebuild → 复验，仍不过才放弃（返回 false 走 instr 回退）
+    const checkAt = FTS.indexOf("FTS_INTEGRITY_CHECK_SQL)");
+    const rebuildAt = FTS.indexOf("rebuildChapterFts(database);", checkAt);
+    const recheckAt = FTS.indexOf("FTS_INTEGRITY_CHECK_SQL);", rebuildAt);
+    expect(checkAt).toBeGreaterThan(-1);
+    expect(rebuildAt).toBeGreaterThan(checkAt);
+    expect(recheckAt).toBeGreaterThan(rebuildAt);
+  });
+
+  it("chapter-save 自愈：malformed 不能直接抛给用户，rebuild 后重试一次", () => {
+    // 索引损坏时 UPDATE 触发器报 malformed，正文表其实无损 —— 索引是派生
+    // 数据，rebuild 永远安全；失败一次就报「保存失败」是虚假警报。
+    const from = NOVEL_HANDLERS.indexOf('"novel-chapter-save"');
+    expect(from, "找不到 novel-chapter-save").toBeGreaterThan(-1);
+    const to = NOVEL_HANDLERS.indexOf("ipcMain.handle", from + 1);
+    const body = stripComments(to === -1 ? NOVEL_HANDLERS.slice(from) : NOVEL_HANDLERS.slice(from, to));
+    expect(body).toContain('error.message.includes("database disk image is malformed")');
+    expect(body).toContain("rebuildChapterFts(getDb())");
+    // 重试：catch 分支里要有第二次 save() 调用
+    const catchAt = body.indexOf("rebuildChapterFts(getDb())");
+    expect(body.slice(catchAt)).toContain("return save() === true");
   });
 
   it("只捞命中章、排除软删除（不要把整本正文 SELECT 出来再逐章筛）", () => {

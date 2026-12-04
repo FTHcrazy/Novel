@@ -7,6 +7,7 @@ import {
   isVolumeTitle,
   parseTxtBook,
   stripChapterNumbering,
+  stripVolumeNumbering,
 } from "./novel-import-parser";
 
 describe("标题识别", () => {
@@ -106,6 +107,29 @@ describe("stripChapterNumbering（导入时剥掉序号前缀）", () => {
   });
 });
 
+describe("stripVolumeNumbering（卷序号不进卷名，与章号同口径）", () => {
+  it("剥掉卷标记前缀，只留卷名", () => {
+    expect(stripVolumeNumbering("第一卷 斩落金锁听玄音")).toBe("斩落金锁听玄音");
+    expect(stripVolumeNumbering("第二卷：造化残玉")).toBe("造化残玉");
+    expect(stripVolumeNumbering("卷三 风起")).toBe("风起");
+    expect(stripVolumeNumbering("12卷 终章")).toBe("终章");
+    expect(stripVolumeNumbering("Volume 2 The Fall")).toBe("The Fall");
+    expect(stripVolumeNumbering("第一卷 · 风起")).toBe("风起");
+  });
+
+  it("裸序号卷剥完为空串（落库方回落「未命名卷」）", () => {
+    expect(stripVolumeNumbering("第一卷")).toBe("");
+    expect(stripVolumeNumbering("  第 2 卷  ")).toBe("");
+    expect(stripVolumeNumbering("Book 3")).toBe("");
+  });
+
+  it("非卷序号开头的名字原样保留", () => {
+    expect(stripVolumeNumbering("风起云涌")).toBe("风起云涌");
+    // 「卷饼」的卷前面没有序号，不是卷标记（与 isVolumeTitle 检测同口径）
+    expect(stripVolumeNumbering("苏州卷饼店")).toBe("苏州卷饼店");
+  });
+});
+
 describe("detectChapterNumbering（按书自适应规则）", () => {
   it("识别阿拉伯数字 + 章", () => {
     expect(detectChapterNumbering(["第1章 A", "第2章 B", "第10章 C"])).toEqual({
@@ -174,10 +198,18 @@ describe("parseTxtBook", () => {
     ].join("\n");
 
     const book = parseTxtBook(text);
-    expect(book.volumes.map((v) => v.name)).toEqual(["第一卷 少年", "第二卷 风云"]);
+    // 卷序号不进卷名（展示层派生「第N卷 · 」前缀，整行入库会叠成「第一卷 · 第一卷 …」）
+    expect(book.volumes.map((v) => v.name)).toEqual(["少年", "风云"]);
     expect(book.chapters.map((c) => c.title)).toEqual(["出生", "求学", "出山"]);
     // 前两章属卷 0，第三章属卷 1
     expect(book.chapters.map((c) => c.volumeIndex)).toEqual([0, 0, 1]);
+  });
+
+  it("裸序号卷剥完为空串（落库方回落「未命名卷」，展示只剩派生序号）", () => {
+    const text = ["第一卷", "第一章 出生", "他出生了。"].join("\n");
+    const book = parseTxtBook(text);
+    expect(book.volumes.map((v) => v.name)).toEqual([""]);
+    expect(book.chapters.map((c) => c.title)).toEqual(["出生"]);
   });
 
   it("开新卷后章节不会被上一卷续写", () => {
@@ -212,9 +244,9 @@ describe("parseTxtBook", () => {
     ].join("\n");
 
     const book = parseTxtBook(text);
-    // 没有多余的「正文」卷
-    expect(book.volumes.map((v) => v.name)).toEqual(["第一卷 少年游"]);
-    // 前言归入该卷的「· 序」章，且卷下标已修正为 0
+    // 没有多余的「正文」卷；卷名剥掉序号只留「少年游」
+    expect(book.volumes.map((v) => v.name)).toEqual(["少年游"]);
+    // 前言归入该卷的「· 序」章（序章标题取原始行），且卷下标已修正为 0
     expect(book.chapters[0].title).toBe("第一卷 少年游 · 序");
     expect(book.chapters[0].volumeIndex).toBe(0);
     expect(book.chapters[0].content).toContain("《样例小说》");

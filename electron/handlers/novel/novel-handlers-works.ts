@@ -6,7 +6,7 @@
  */
 
 import type { NovelVolumeRow, NovelChapterRow, NovelWorkDto } from "./novel-handlers-shared";
-import { normalizeGenre, COVER_MAX_WIDTH, COVER_JPEG_QUALITY, PACK_CHILD_TABLES, PACK_WORK_TABLES, toChapterDto, runInChunks } from "./novel-handlers-shared";
+import { normalizeGenre, COVER_MAX_WIDTH, COVER_JPEG_QUALITY, PACK_CHILD_TABLES, PACK_WORK_TABLES, toChapterDto, runInChunks, broadcastTrashChanged } from "./novel-handlers-shared";
 import { ipcMain, dialog, nativeImage } from "electron";
 import { novelAll as dbAll, novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { log } from "../../core/logger";
@@ -312,6 +312,9 @@ export function registerNovelWorkHandlers(): void {
       dbRun("DELETE FROM novel_works WHERE id = ?", [id]);
     });
     apply();
+    // 编辑器常驻挂载，重开同书不重载 bundle：广播让内存态跟库对齐
+    // （回收站「彻底删除」入口在书架侧，编辑器无从感知这次删除）
+    broadcastTrashChanged();
     return true;
   });
 
@@ -341,6 +344,8 @@ export function registerNovelWorkHandlers(): void {
       dbRun("DELETE FROM novel_chapters WHERE id = ?", [id]);
     });
     apply();
+    // 编辑器常驻挂载，不广播则内存里还挂着这章（见 broadcastTrashChanged）
+    broadcastTrashChanged();
     return true;
   });
 }

@@ -55,7 +55,8 @@ describe("端到端：字节 → 卷章结构", () => {
     const book = parseTxtBook(text);
 
     expect(book.structured).toBe(true);
-    expect(book.volumes.map((v) => v.name)).toEqual(["第一卷 少年游", "第二卷 江湖路"]);
+    // 卷序号不进卷名（与章号同口径）：展示层的「第N卷 · 」前缀由 sort 派生
+    expect(book.volumes.map((v) => v.name)).toEqual(["少年游", "江湖路"]);
 
     // 书名 / 作者 / 网址行不是标题，归入卷首兜底章。
     // 1.34.0 起章标题的序号前缀被剥掉，只留纯章名（序号由左栏序号列派生）

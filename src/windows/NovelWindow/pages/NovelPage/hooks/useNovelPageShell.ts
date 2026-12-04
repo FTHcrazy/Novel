@@ -16,6 +16,7 @@ import {
 } from "../store/useAppearanceStore";
 import { formatNumberedLabel, volumeDisplayName } from "../novel-utils";
 import type { NovelEditorBridge } from "../../../utils/entity-jump";
+import { useTrashBundleReload } from "./useTrashBundleReload";
 import type { useNovelData } from "./useNovelData";
 import type { useNovelEditorState } from "./useNovelEditorState";
 import type { useNovelViewState } from "./useNovelViewState";
@@ -127,6 +128,10 @@ export function useNovelPageShell(deps: NovelPageShellDeps) {
   }, [orderedChapterIds, d.activeChapterId, handleSelectChapter]);
 
   const { reload, setActiveWorkId, selectChapter, works } = d;
+
+  // 回收站恢复 / 彻底删除广播 → bundle 全量重载（见 useTrashBundleReload）：
+  // NovelPage 常驻挂载，不重载的话恢复出来的卷 / 章在内存里「看不见」（实机教训）
+  useTrashBundleReload(reload);
 
   /**
    * 作品管理菜单的命令式句柄：空书架空态里的「新建作品」直接开它的创建弹框

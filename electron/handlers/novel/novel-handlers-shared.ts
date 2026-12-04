@@ -6,6 +6,24 @@
  */
 
 import { novelGet as dbGet, novelRun as dbRun, NOVEL_SESSION_KEY } from "../../novel/novel-db";
+import { windowManager } from "../../core/window/windowManager";
+
+/**
+ * 回收站级别的变更广播（恢复 / 彻底删除共用）。
+ *
+ * 为什么必须广播：编辑器页面常驻挂载（App.tsx 只隐藏不卸载），重开同一本书
+ * 不会重新装载 bundle —— 不广播的话，恢复出来的卷 / 章在编辑器里「看不见」
+ * （数据已回库，内存还是删除前的快照）。恢复与彻底删除同走一条通道，避免
+ * 「恢复广播了、彻底删除没广播」的半边失效。
+ *
+ * 走 `novel-work-changed`，载荷只带 `reason: "trash-changed"`：该通道的其它
+ * 消费方（行囊 / 关系图窗口）按 `workId` 识别「绑定上下文」，带 workId 会让
+ * 它们被误绑定到恢复的作品上；编辑器的重载监听只认 reason，重载本来就是
+ * 全量 bundle，不需要知道是哪本书。
+ */
+export function broadcastTrashChanged(): void {
+  windowManager.broadcast("novel-work-changed", { reason: "trash-changed" });
+}
 
 // ── 行类型（snake_case，对应表结构） ──
 
