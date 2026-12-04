@@ -4,7 +4,7 @@
  * + 常驻占位的 ✕（hover 浮现，行宽零位移）+「＋」加出场钮（Popover 选实体）。
  * 拖拽与点击都由父容器接手（onPointerDown / onClick 透传）。
  */
-import { useMemo, type CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import { PlusOutlined } from "@ant-design/icons";
 import type { OutlineCastDTO, OutlineEntityDTO, OutlineEventDTO } from "@/shared/types/electron";
 import { foldChips } from "@/shared/novel/outline";
@@ -13,20 +13,34 @@ import "./index.scss";
 
 const CHIP_ROW_WIDTH = 158; // 卡内宽（208 - 2×12 内距 - 26 右缘加号位）
 
-export default function EventCard({
+/**
+ * 单卡交互（按 id 传参，不按卡闭包）
+ *
+ * 为什么不让父层给每张卡各传一组回调：内联闭包每次渲染都是新引用，卡片的
+ * memo 永远命中不了。收成一份「带 id 参数」的对象后，父层只需按真正影响行为
+ * 的依赖做 useMemo，卡片 props 稳定，拖拽 / 悬停 / 检索时才跳得过重渲染。
+ */
+export interface CardActions {
+  onPointerDown?: (id: string, e: React.PointerEvent) => void;
+  onClick?: (id: string) => void;
+  onRemoveCast: (id: string, entityId: string) => void;
+  onAddCast: (id: string, entityId: string) => void;
+  /** chip 按下：拖出成浮卡 / 拖到别的卡改挂（父容器接管手势） */
+  onCastPointerDown?: (id: string, entityId: string, e: React.PointerEvent) => void;
+  /** 点 chip = 右栏角色汇总（FR-10） */
+  onCastClick?: (id: string, entityId: string) => void;
+}
+
+function EventCard({
   event,
   chainNumber,
   casts,
   entities,
+  entitiesById,
   selected,
   zoneArmTarget,
   chapterCount,
-  onPointerDown,
-  onClick,
-  onRemoveCast,
-  onAddCast,
-  onCastPointerDown,
-  onCastClick,
+  actions,
   draggingEntityId,
   castDropTarget,
   dimmed,
@@ -34,7 +48,6 @@ export default function EventCard({
   flashed,
   setsize,
   posinset,
-  floatingCastIds,
 }: {
   event: OutlineEventDTO;
   chainNumber: number;
@@ -44,14 +57,8 @@ export default function EventCard({
   /** 已拍入章节数（chapterRefs 计数，>0 才显示徽标） */
   chapterCount?: number;
   zoneArmTarget?: boolean;
-  onPointerDown?: (e: React.PointerEvent) => void;
-  onClick?: (e: React.MouseEvent) => void;
-  onRemoveCast: (entityId: string) => void;
-  onAddCast: (entityId: string) => void;
-  /** chip 按下：拖出成浮卡 / 拖到别的卡改挂（父容器接管手势） */
-  onCastPointerDown?: (entityId: string, e: React.PointerEvent) => void;
-  /** 点 chip = 右栏角色汇总（FR-10） */
-  onCastClick?: (entityId: string) => void;
+  /** 交互集合（按 id 传参，稳定引用；见 CardActions 注释） */
+  actions: CardActions;
   /** 正在被拖的 chip（淡出 32%） */
   draggingEntityId?: string | null;
   /** 当前是改挂落点（主色外环） */
@@ -65,18 +72,28 @@ export default function EventCard({
   /** 同线事件总数 / 当前位次（无障碍：aria-setsize / posinset） */
   setsize?: number;
   posinset?: number;
-  /** 已拖出成浮卡的角色：卡内不再重复展示（出场总数仍含它们） */
-  floatingCastIds?: readonly string[];
+  /**
+   * 实体索引：父层一遍建好传下来（此前每张卡各自 `new Map(entities)`，
+   * N 张卡 × E 个实体，500×500 就是 25 万次插入）；未传时退化自建以兼容单卡用法。
+   */
+  entitiesById?: ReadonlyMap<string, OutlineEntityDTO>;
+  /** 包区域待选态：本卡不是起点但已有起点 → 点它会「框住」而不是选中（进 memo 比较） */
+  armPending?: boolean;
 }) {
   const byId = useMemo(
-    () => new Map(entities.map((entity) => [entity.id, entity])),
-    [entities],
+    () => entitiesById ?? new Map(entities.map((entity) => [entity.id, entity])),
+    [entitiesById, entities],
   );
 
   /** 已拉出成浮卡的角色 → 卡内 chip 不再展示（否则同一角色在卡上和画布上各出现一次） */
   const floating = useMemo(
-    () => new Set(floatingCastIds ?? []),
-    [floatingCastIds],
+    () =>
+      new Set(
+        casts
+          .filter((cast) => cast.cardX !== null && cast.cardY !== null)
+          .map((cast) => cast.entityId),
+      ),
+    [casts],
   );
 
   /** cast 序（按 sort）→ {entityId, name}；chip 折叠按估算宽截断 */
@@ -118,8 +135,8 @@ export default function EventCard({
           ? ({ "--zc": hotZoneColor } as CSSProperties)
           : undefined
       }
-      onPointerDown={onPointerDown}
-      onClick={onClick}
+      onPointerDown={(e) => actions.onPointerDown?.(event.id, e)}
+      onClick={() => actions.onClick?.(event.id)}
       data-event-id={event.id}
       role="listitem"
       tabIndex={0}
@@ -157,11 +174,11 @@ export default function EventCard({
                 // chip 的手势不能冒泡成「拖整张卡」
                 e.stopPropagation();
                 if ((e.target as HTMLElement).closest(".ol-cast__x")) return;
-                onCastPointerDown?.(item.entityId, e);
+                actions.onCastPointerDown?.(event.id, item.entityId, e);
               }}
               onClick={(e) => {
                 e.stopPropagation();
-                onCastClick?.(item.entityId);
+                actions.onCastClick?.(event.id, item.entityId);
               }}
             >
               <EntityAvatar entity={entity} />
@@ -174,13 +191,13 @@ export default function EventCard({
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onRemoveCast(item.entityId);
+                  actions.onRemoveCast(event.id, item.entityId);
                 }}
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" && e.key !== " ") return;
                   e.preventDefault();
                   e.stopPropagation();
-                  onRemoveCast(item.entityId);
+                  actions.onRemoveCast(event.id, item.entityId);
                 }}
               >
                 ✕
@@ -189,7 +206,11 @@ export default function EventCard({
           );
         })}
         {fold.hiddenCount > 0 && <span className="ol-cast__more">+{fold.hiddenCount}</span>}
-        <CastPicker entities={entities} casts={casts} onPick={onAddCast}>
+        <CastPicker
+          entities={entities}
+          casts={casts}
+          onPick={(entityId) => actions.onAddCast(event.id, entityId)}
+        >
           <span
             className="ol-ev__cast-add"
             role="button"
@@ -211,3 +232,11 @@ export default function EventCard({
     </div>
   );
 }
+
+/**
+ * 卡片 memo（AGENTS §6.2 / 评审 P0-3）：画布一次只渲染视口内几十张卡，
+ * 但拖拽 / 悬停 / 检索 / 缩放都会让父层重渲染；卡片按 props 浅比较后跳过
+ * 重渲染，前提是父层传下来的回调与数组都是**按 id 稳定**的（见 OutlineAxis
+ * 的 cardHandlers 与 castsByEvent）。
+ */
+export default memo(EventCard);

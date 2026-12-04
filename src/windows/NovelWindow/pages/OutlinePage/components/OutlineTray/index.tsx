@@ -2,7 +2,7 @@
  * 待归类托盘（§7.1 / FR-03）：画布左缘固定竖条，laneId=null 的事件只渲染在这里。
  * 拖拽期间指针悬入 = 高亮提示，松手 = 转待归类（store.setDragTrayHint）。
  */
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useOutlineStore, trayCount } from "../../store/useOutlineStore";
 import {
   chainNumbers,
@@ -12,7 +12,7 @@ import {
 } from "@/shared/novel/outline";
 import type { OutlineEventDTO } from "@/shared/types/electron";
 import { beginCardDrag } from "../../dragGesture";
-import EventCard from "../EventCard";
+import EventCard, { type CardActions } from "../EventCard";
 import "./index.scss";
 
 const asChain = (event: OutlineEventDTO): ChainEvent => ({
@@ -33,7 +33,9 @@ export default function OutlineTray() {
   const query = useOutlineStore((s) => s.query);
   const selEventId = useOutlineStore((s) => s.selEventId);
   const zoneArm = useOutlineStore((s) => s.zoneArm);
-  const drag = useOutlineStore((s) => s.drag);
+  // 只订阅真正影响渲染的两个布尔：整份 drag 进依赖会让拖拽每跨一格都重跑检索
+  const dragging = useOutlineStore((s) => s.drag !== null);
+  const dragToTray = useOutlineStore((s) => s.drag?.toTray ?? false);
   const selectEvent = useOutlineStore((s) => s.selectEvent);
   const armZone = useOutlineStore((s) => s.armZone);
   const removeCast = useOutlineStore((s) => s.removeCast);
@@ -42,27 +44,62 @@ export default function OutlineTray() {
   const finishDrag = useOutlineStore((s) => s.finishDrag);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const loose = looseEvents(events.map(asChain));
-  const numbers = chainNumbers(loose);
+  const loose = useMemo(() => looseEvents(events.map(asChain)), [events]);
+  const numbers = useMemo(() => chainNumbers(loose), [loose]);
   const count = trayCount(events);
-  const searchHits = outlineSearchHits(
-    { events, entities, casts, lanes, zones, eras },
-    query,
+  /** 命中集合只算一次（此前每次渲染全量扫正文，拖拽期间每帧都跑） */
+  const searchHits = useMemo(
+    () => outlineSearchHits({ events, entities, casts, lanes, zones, eras }, query),
+    [events, entities, casts, lanes, zones, eras, query],
+  );
+  /** 事件 / 出场索引：避免逐卡 `events.find` + `casts.filter`（N² 与 N×M） */
+  const eventById = useMemo(
+    () => new Map(events.map((item) => [item.id, item])),
+    [events],
+  );
+  const castsByEvent = useMemo(() => {
+    const map = new Map<string, typeof casts>();
+    for (const cast of casts) {
+      const list = map.get(cast.eventId);
+      if (list) list.push(cast);
+      else map.set(cast.eventId, [cast]);
+    }
+    return map;
+  }, [casts]);
+  const actions = useMemo<CardActions>(
+    () => ({
+      onPointerDown: (id, e) => beginCardDrag(id, e),
+      onClick: (id) => {
+        // 包区域两步选点：托盘卡不参与（必须在线上），仅选中
+        if (zoneArm) {
+          armZone(null);
+          return;
+        }
+        selectEvent(id);
+      },
+      onRemoveCast: (id, entityId) => {
+        void removeCast(id, entityId);
+      },
+      onAddCast: (id, entityId) => {
+        void addCast(id, entityId);
+      },
+    }),
+    [zoneArm, armZone, selectEvent, removeCast, addCast],
   );
 
   return (
     <aside
       ref={rootRef}
-      className={`ol-tray${drag?.toTray ? " is-hint" : ""}`}
+      className={`ol-tray${dragToTray ? " is-hint" : ""}`}
       onDragOver={(e) => e.preventDefault()}
       onPointerEnter={() => {
-        if (drag) setDragTrayHint(true);
+        if (dragging) setDragTrayHint(true);
       }}
       onPointerLeave={() => {
-        if (drag?.toTray) setDragTrayHint(false);
+        if (dragToTray) setDragTrayHint(false);
       }}
       onPointerUp={() => {
-        if (drag?.toTray) void finishDrag(true);
+        if (dragToTray) void finishDrag(true);
       }}
     >
       <div className="ol-tray__head">
@@ -78,9 +115,9 @@ export default function OutlineTray() {
           </div>
         )}
         {loose.map((item) => {
-          const event = events.find((candidate) => candidate.id === item.id);
+          const event = eventById.get(item.id);
           if (!event) return null;
-          const own = casts.filter((cast) => cast.eventId === event.id);
+          const own = castsByEvent.get(event.id) ?? [];
           return (
             <div className="ol-tray__item" key={event.id} data-event-id={event.id}>
               <EventCard
@@ -91,20 +128,7 @@ export default function OutlineTray() {
                 selected={selEventId === event.id}
                 zoneArmTarget={zoneArm === event.id}
                 dimmed={searchHits !== null && !searchHits.has(event.id)}
-                floatingCastIds={own
-                  .filter((cast) => cast.cardX !== null && cast.cardY !== null)
-                  .map((cast) => cast.entityId)}
-                onPointerDown={(e) => beginCardDrag(event.id, e)}
-                onClick={() => {
-                  // 包区域两步选点：托盘卡不参与（必须在线上），仅选中
-                  if (zoneArm) {
-                    armZone(null);
-                    return;
-                  }
-                  selectEvent(event.id);
-                }}
-                onRemoveCast={(entityId) => void removeCast(event.id, entityId)}
-                onAddCast={(entityId) => void addCast(event.id, entityId)}
+                actions={actions}
               />
             </div>
           );

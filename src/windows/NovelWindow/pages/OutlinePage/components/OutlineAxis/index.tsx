@@ -13,7 +13,7 @@
  * 区域（zone）：band 描边 + 标签页；标签双击改名、✕ 删除。
  * 浮卡：casts.cardX/cardY 有值即画浮卡 + 虚线牵回宿主事件，拖动改坐标。
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, InputNumber, Modal } from "antd";
 import {
   chainNumbers,
@@ -21,7 +21,6 @@ import {
   chainLinkPath,
   freeLinkPath,
   boxFromRect,
-  highlightRect,
   matchLabel,
   outlineSearchHits,
   STEP,
@@ -59,8 +58,11 @@ import type {
   OutlineLaneDTO,
   OutlineZoneDTO,
 } from "@/shared/types/electron";
-import EventCard from "../EventCard";
+import EventCard, { type CardActions } from "../EventCard";
 import { ENTITY_TYPE_COLOR } from "../EventCard/constants";
+import DragHighlight from "./DragHighlight";
+import { useAxisViewport, VIEWPORT_PAD_X, VIEWPORT_PAD_Y } from "./use-viewport";
+import { rangeOfSlots, rangeOfSpans, within } from "./virtual-range";
 import "./index.scss";
 
 const asChain = (event: OutlineEventDTO): ChainEvent => ({
@@ -86,6 +88,15 @@ const colXFallback = (laneIdx: number): number =>
 // 150 只是下限。几何一旦按 150 写死，同槽第二张卡就会压住第一张、卡底也会戳出
 // 行框——渲染后用实测值校正（见 measureCardHeight）。
 const CARD_H_FALLBACK = 172;
+
+/** 无出场的卡共用同一个空数组：否则每次渲染都给每张卡新建 `[]`，memo 永远失效 */
+const EMPTY_CASTS: OutlineCastDTO[] = [];
+
+/** 拖拽幽灵卡只做视觉：交互一律不接（避免拖影上还能点出菜单 / 改挂） */
+const NOOP_CARD_ACTIONS: CardActions = {
+  onRemoveCast: () => undefined,
+  onAddCast: () => undefined,
+};
 
 /** 区域嵌套：每层外框上移（横）/左扩（纵）的步长 = 标签页高 20 + 呼吸位 4 */
 const ZONE_NEST_STEP = 24;
@@ -402,7 +413,9 @@ export default function OutlineAxis() {
   const query = useOutlineStore((s) => s.query);
   const selEventId = useOutlineStore((s) => s.selEventId);
   const zoneArm = useOutlineStore((s) => s.zoneArm);
-  const drag = useOutlineStore((s) => s.drag);
+  // 只订阅 drag.eventId：target 随跨格每帧变化，整份 drag 进依赖会让画布
+  // 每次跨格都重渲染（落格高亮由 DragHighlight 自己订阅 target）。
+  const dragEventId = useOutlineStore((s) => s.drag?.eventId ?? null);
 
   const selectEvent = useOutlineStore((s) => s.selectEvent);
   const selectEntity = useOutlineStore((s) => s.selectEntity);
@@ -499,25 +512,8 @@ export default function OutlineAxis() {
       消费后置 null，避免视图切换重挂载时重放滚动 ── */
   const scrollRequest = useOutlineStore((s) => s.scrollRequest);
   const axisRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!scrollRequest) return;
-    const axis = axisRef.current;
-    const el = axis?.querySelector<HTMLElement>(
-      `[data-event-id="${scrollRequest.eventId}"]`,
-    );
-    // 手动把卡心对到滚动容器视口中心：scrollIntoView 会被更外层的滚动
-    // 祖先劫持（滚了外层不滚内层），且对 zoom 画布的坐标换算不可靠——
-    // 两边都用 getBoundingClientRect（视觉像素），scrollBy 增量即准确
-    if (axis && el) {
-      const aRect = axis.getBoundingClientRect();
-      const eRect = el.getBoundingClientRect();
-      const dx =
-        eRect.left + eRect.width / 2 - (aRect.left + aRect.width / 2);
-      const dy = eRect.top + eRect.height / 2 - (aRect.top + aRect.height / 2);
-      axis.scrollBy({ left: dx, top: dy, behavior: "smooth" });
-    }
-    useOutlineStore.setState({ scrollRequest: null });
-  }, [scrollRequest]);
+  /* 定位 effect 放在几何（cardBoxes）之后：虚拟化后目标卡可能还没渲染，
+     需要按几何先滚过去（见下文 locate 段） */
   /* ── 断口首次引导：气泡提示「双击 ✂ 可接回」，展示 6s 或点击后不再出现 ── */
   const [breakHintSeen, setBreakHintSeen] = useState(
     () => localStorage.getItem("ol-break-hint") === "1",
@@ -755,6 +751,137 @@ export default function OutlineAxis() {
     return map;
   }, [layout, dir, laneBands, fallbackBand, cardH, rowPitch, colBands]);
 
+  /* ── 视口虚拟化（outline-plan-spec §12.1「视口 ±10 列」）──
+     此前无条件渲染全部事件卡：500 事件 ≈ 1.5 万 DOM 节点 + 500 个 antd
+     Popover 状态机，进画布与任何一次重渲染都要付这笔固定成本。这里按
+     scrollLeft / scrollTop（÷zoom 回到画布自然坐标）算出可见槽区间与可见
+     泳道区间，区间外的卡不进 React 树；overscan 由虚拟化函数自身兜住，
+     滚动时不会出现边缘卡片闪现。视口未测量（首帧 / jsdom）时退化为全可见。 */
+  const viewport = useAxisViewport(axisRef, zoom, dir);
+  const slotRange = useMemo(
+    () =>
+      dir === "h"
+        ? rangeOfSlots({
+            scroll: viewport.x,
+            size: viewport.w,
+            origin: GUTTER,
+            pitch: STEP,
+          })
+        : rangeOfSlots({
+            scroll: viewport.y,
+            size: viewport.h,
+            origin: V_SLOTS_TOP,
+            pitch: rowPitch,
+          }),
+    [dir, viewport, rowPitch],
+  );
+  const laneRange = useMemo(
+    () =>
+      dir === "h"
+        ? rangeOfSpans({
+            spans: laneBands.map((band) => ({
+              start: band.top,
+              length: band.height,
+            })),
+            scroll: viewport.y,
+            size: viewport.h,
+          })
+        : rangeOfSpans({
+            spans: colBands.map((band) => ({
+              start: band.left,
+              length: band.width,
+            })),
+            scroll: viewport.x,
+            size: viewport.w,
+          }),
+    [dir, viewport, laneBands, colBands],
+  );
+  /** 可见事件（区间外的卡不渲染）；待归类事件不在这条通道上 */
+  const visibleEvents = useMemo(
+    () =>
+      events.filter((event) => {
+        if (event.laneId === null) return false;
+        const geo = layout.get(event.id);
+        if (!geo) return false;
+        return within(slotRange, geo.slot) && within(laneRange, geo.laneIdx);
+      }),
+    [events, layout, slotRange, laneRange],
+  );
+
+  /* ── 每卡 O(N) 查找的公共索引：一遍建好，渲染时只查表 ──
+     此前 renderCard 里每卡 casts.filter（N×M）、laneChain.findIndex（ΣK²）、
+     EventCard 内 new Map(entities)（N×E），500 卡 × 500 实体是十万量级。 */
+  const castsByEvent = useMemo(() => {
+    const map = new Map<string, OutlineCastDTO[]>();
+    for (const cast of casts) {
+      const list = map.get(cast.eventId);
+      if (list) list.push(cast);
+      else map.set(cast.eventId, [cast]);
+    }
+    return map;
+  }, [casts]);
+  const chainIndexOf = useMemo(() => {
+    const map = new Map<string, { index: number; size: number }>();
+    for (const lane of sortedLanes) {
+      const chain = chainMap.get(lane.id) ?? [];
+      chain.forEach((item, index) => {
+        map.set(item.id, { index: index + 1, size: chain.length });
+      });
+    }
+    return map;
+  }, [sortedLanes, chainMap]);
+  const entitiesById = useMemo(
+    () => new Map(entities.map((entity) => [entity.id, entity])),
+    [entities],
+  );
+
+  /* ── 画布滚动定位（搜索命中 / Ctrl+Enter 共用）──
+     手动把卡心对到滚动容器视口中心：scrollIntoView 会被更外层的滚动祖先
+     劫持（滚了外层不滚内层），且对 zoom 画布的坐标换算不可靠——两边都用
+     getBoundingClientRect（视觉像素），scrollBy 增量即准确。
+     虚拟化之后目标卡可能还不在 DOM 里：这时先用 cardBoxes 的几何滚到位，
+     下一帧卡片渲染出来再精确对一次心。 */
+  useEffect(() => {
+    if (!scrollRequest) return undefined;
+    const axis = axisRef.current;
+    if (!axis) return undefined;
+
+    const center = (el: HTMLElement): void => {
+      const aRect = axis.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const dx = eRect.left + eRect.width / 2 - (aRect.left + aRect.width / 2);
+      const dy = eRect.top + eRect.height / 2 - (aRect.top + aRect.height / 2);
+      axis.scrollBy({ left: dx, top: dy, behavior: "smooth" });
+    };
+    const selector = `[data-event-id="${scrollRequest.eventId}"]`;
+    const el = axis.querySelector<HTMLElement>(selector);
+    if (el) {
+      center(el);
+      useOutlineStore.setState({ scrollRequest: null });
+      return undefined;
+    }
+
+    const box = cardBoxes.get(scrollRequest.eventId);
+    if (box) {
+      const safeZoom = zoom > 0 ? zoom : 1;
+      axis.scrollLeft =
+        ((box.left + box.right) / 2) * safeZoom +
+        VIEWPORT_PAD_X -
+        axis.clientWidth / 2;
+      axis.scrollTop =
+        ((box.top + box.bottom) / 2) * safeZoom +
+        VIEWPORT_PAD_Y -
+        axis.clientHeight / 2;
+    }
+    useOutlineStore.setState({ scrollRequest: null });
+    const frame = window.requestAnimationFrame(() => {
+      const rendered = axis.querySelector<HTMLElement>(selector);
+      if (rendered) center(rendered);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollRequest, cardBoxes, zoom]);
+
+
   /** 事件 → 所在区域 id 列表（区域 hover 时给成员卡打同色描边环） */
   const zonesByEvent = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -773,7 +900,7 @@ export default function OutlineAxis() {
      ① 从托盘拖出时指针在 axis 外，move/up 都收不到 → ghost 不跟随；
      ② 点托盘卡片的 pointerup 落在 axis 外 → drag 不清除 → ghost 残留左下角。
      统一改 window 监听 + 视口坐标（fixed 元素唯一正确的坐标系）。 */
-  const dragging = drag !== null;
+  const dragging = dragEventId !== null;
   useEffect(() => {
     if (!dragging) return undefined;
 
@@ -870,7 +997,8 @@ export default function OutlineAxis() {
 
   /* ── chip 拖拽：拖到别的卡改挂，拖到空白成浮卡（FR-22 / FR-23） ──
      早期 chip 上没有任何拖动逻辑（浮卡能力不可达），moveCast 也没有调用点。 */
-  const beginCastDrag = (cast: OutlineCastDTO, e: React.PointerEvent): void => {
+  // 稳定身份：卡片回调缓存按它做依赖，否则每次渲染都会重建整批回调（memo 失效）
+  const beginCastDrag = useCallback((cast: OutlineCastDTO, e: React.PointerEvent): void => {
     if (e.button !== 0) return;
     const entity = entities.find((item) => item.id === cast.entityId);
     const color = entity
@@ -958,7 +1086,7 @@ export default function OutlineAxis() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
-  };
+  }, [entities, moveCast, setCastPosition, zoom]);
 
   /* ── 右键菜单（设计稿 openEvMenu / openEraMenu / openLaneMenu / 空白菜单） ── */
   const openEventMenu = (
@@ -997,15 +1125,57 @@ export default function OutlineAxis() {
     setMenu({ x, y, items });
   };
 
+  /* ── 卡片交互按 id 派发（EventCard memo 的前提）──
+     内联闭包每次渲染都是新引用，memo 的浅比较永远过不了。抽成一份「带 id
+     参数」的对象，用 useMemo 挂在真正影响行为的依赖上：依赖没变 → 同一份
+     actions → 卡片跳过重渲染；依赖变了 → 新对象（旧闭包不会被复用）。 */
+  const cardActions = useMemo<CardActions>(
+    () => ({
+      onPointerDown: (id, e) => beginCardDrag(id, e),
+      onClick: (id) => {
+        if (zoneArm && zoneArm !== id) {
+          void createZoneFromPair(zoneArm, id);
+          return;
+        }
+        selectEvent(id);
+      },
+      onRemoveCast: (id, entityId) => {
+        void removeCast(id, entityId);
+      },
+      onAddCast: (id, entityId) => {
+        void addCast(id, entityId);
+      },
+      onCastPointerDown: (id, entityId, e) => {
+        const cast = castsByEvent
+          .get(id)
+          ?.find((item) => item.entityId === entityId);
+        if (cast) beginCastDrag(cast, e);
+      },
+      onCastClick: (id, entityId) => {
+        selectEvent(id);
+        selectEntity(entityId);
+      },
+    }),
+    [
+      zoneArm,
+      selectEvent,
+      selectEntity,
+      createZoneFromPair,
+      removeCast,
+      addCast,
+      beginCastDrag,
+      castsByEvent,
+    ],
+  );
+
   /* ── 卡片渲染（横/纵共用） ── */
   const renderCard = (event: OutlineEventDTO): React.ReactNode => {
     const geo = layout.get(event.id);
     if (!geo) return null;
-    const own = casts.filter((cast) => cast.eventId === event.id);
-    const isDragging = drag?.eventId === event.id;
+    const own = castsByEvent.get(event.id) ?? EMPTY_CASTS;
+    const isDragging = dragEventId === event.id;
     const dimmed = searchHits !== null && !searchHits.has(event.id);
-    const laneChain = event.laneId ? (chainMap.get(event.laneId) ?? []) : [];
-    const posinset = laneChain.findIndex((item) => item.id === event.id) + 1;
+    const slotInfo = chainIndexOf.get(event.id);
     // 区域 hover：本卡属于 hover 中的区域 → 打同色描边环
     const hotColor = (() => {
       if (!hotZone) return undefined;
@@ -1044,41 +1214,23 @@ export default function OutlineAxis() {
           chainNumber={chainNo.get(event.id) ?? 1}
           casts={own}
           entities={entities}
+          entitiesById={entitiesById}
           selected={selEventId === event.id}
           chapterCount={chapterRefs[event.id] ?? 0}
           zoneArmTarget={zoneArm === event.id}
+          armPending={zoneArm !== null && zoneArm !== event.id}
           dimmed={dimmed}
           hotZoneColor={hotColor}
           flashed={flashIds.has(event.id)}
-          floatingCastIds={own
-            .filter((cast) => cast.cardX !== null && cast.cardY !== null)
-            .map((cast) => cast.entityId)}
-          setsize={laneChain.length}
-          posinset={posinset > 0 ? posinset : undefined}
+          setsize={slotInfo?.size}
+          posinset={slotInfo?.index}
           draggingEntityId={
             castDrag?.eventId === event.id && castDrag.kind === "chip"
               ? castDrag.entityId
               : null
           }
           castDropTarget={castDrag?.dropOn === event.id}
-          onPointerDown={(e) => beginCardDrag(event.id, e)}
-          onClick={() => {
-            if (zoneArm && zoneArm !== event.id) {
-              void createZoneFromPair(zoneArm, event.id);
-              return;
-            }
-            selectEvent(event.id);
-          }}
-          onRemoveCast={(entityId) => void removeCast(event.id, entityId)}
-          onAddCast={(entityId) => void addCast(event.id, entityId)}
-          onCastPointerDown={(entityId, e) => {
-            const cast = own.find((item) => item.entityId === entityId);
-            if (cast) beginCastDrag(cast, e);
-          }}
-          onCastClick={(entityId) => {
-            selectEvent(event.id);
-            selectEntity(entityId);
-          }}
+          actions={cardActions}
         />
       </div>
     );
@@ -1676,24 +1828,6 @@ export default function OutlineAxis() {
   const hCanvasHeight =
     (lastBand ? lastBand.top + lastBand.height : LANES_TOP) + 64;
 
-  /* 拖拽落格高亮（与命中同源：highlightRect） */
-  const highlight = (() => {
-    if (!drag?.target) return null;
-    const laneIdx = laneIndex.get(drag.target.laneId) ?? 0;
-    const band = laneBands[laneIdx] ?? fallbackBand;
-    return dir === "h"
-      ? highlightRect(drag.target, "h", laneIdx, 0, band)
-      : highlightRect(
-          drag.target,
-          "v",
-          laneIdx,
-          V_SLOTS_TOP,
-          band,
-          rowPitch,
-          colBands[laneIdx],
-        );
-  })();
-
   /* 浮卡（cardX/cardY 都有值才画） */
   const floatCasts = casts.filter(
     (cast): cast is OutlineCastDTO & { cardX: number; cardY: number } =>
@@ -1850,7 +1984,7 @@ export default function OutlineAxis() {
     <div className="ol-axis" ref={axisRef} onContextMenu={openCanvasMenu}>
       {dir === "h" ? (
       <div
-        className={`ol-hcanvas${drag ? " is-dragging" : ""}`}
+        className={`ol-hcanvas${dragging ? " is-dragging" : ""}`}
         ref={canvasRef}
           role="list"
           aria-label="时间轴事件"
@@ -1899,18 +2033,15 @@ export default function OutlineAxis() {
             );
           })}
           {[...zones].sort((a, b) => a.sort - b.sort).map(renderZone)}
-          {events.filter((event) => event.laneId !== null).map(renderCard)}
-          {highlight && (
-            <div
-              className="ol-cellhl"
-              style={{
-                left: highlight.x,
-                top: highlight.y,
-                width: highlight.width,
-                height: highlight.height,
-              }}
-            />
-          )}
+          {visibleEvents.map(renderCard)}
+          <DragHighlight
+            dir={dir}
+            laneIndex={laneIndex}
+            laneBands={laneBands}
+            fallbackBand={fallbackBand}
+            colBands={colBands}
+            rowPitch={rowPitch}
+          />
           {linksLayer}
           <FloatLayer
             casts={floatCasts}
@@ -1939,7 +2070,7 @@ export default function OutlineAxis() {
         <div className="ol-vwrap" style={{ zoom }}>
           {renderEraRail(vColsHeight)}
           <div
-            className={`ol-vcols${drag ? " is-dragging" : ""}`}
+            className={`ol-vcols${dragging ? " is-dragging" : ""}`}
             ref={canvasRef}
             role="list"
             aria-label="时间轴事件"
@@ -1970,18 +2101,15 @@ export default function OutlineAxis() {
               </div>
             ))}
             {[...zones].sort((a, b) => a.sort - b.sort).map(renderZone)}
-            {events.filter((event) => event.laneId !== null).map(renderCard)}
-            {highlight && (
-              <div
-                className="ol-cellhl"
-                style={{
-                  left: highlight.x,
-                  top: highlight.y,
-                  width: highlight.width,
-                  height: highlight.height,
-                }}
-              />
-            )}
+            {visibleEvents.map(renderCard)}
+<DragHighlight
+              dir={dir}
+              laneIndex={laneIndex}
+              laneBands={laneBands}
+              fallbackBand={fallbackBand}
+              colBands={colBands}
+              rowPitch={rowPitch}
+            />
             {linksLayer}
             <FloatLayer
               casts={floatCasts}
@@ -2012,12 +2140,12 @@ export default function OutlineAxis() {
           内容滚走，长画布上根本看不见） */}
       {floatBar}
 
-      {drag &&
+      {dragEventId &&
         (() => {
-          const dragEvent = events.find((event) => event.id === drag.eventId);
+          const dragEvent = events.find((event) => event.id === dragEventId);
           if (!dragEvent) return null;
           const ownCasts = casts.filter(
-            (cast) => cast.eventId === drag.eventId,
+            (cast) => cast.eventId === dragEventId,
           );
           const laneChain = dragEvent.laneId
             ? (chainMap.get(dragEvent.laneId) ?? [])
@@ -2045,13 +2173,9 @@ export default function OutlineAxis() {
                 entities={entities}
                 selected={selEventId === dragEvent.id}
                 chapterCount={chapterRefs[dragEvent.id] ?? 0}
-                floatingCastIds={ownCasts
-                  .filter((cast) => cast.cardX !== null && cast.cardY !== null)
-                  .map((cast) => cast.entityId)}
                 setsize={laneChain.length}
                 posinset={posinset > 0 ? posinset : undefined}
-                onRemoveCast={() => undefined}
-                onAddCast={() => undefined}
+                actions={NOOP_CARD_ACTIONS}
               />
             </div>
           );

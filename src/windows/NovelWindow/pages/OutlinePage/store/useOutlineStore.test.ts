@@ -521,3 +521,31 @@ describe("patchEra：改长度带着段内的卡一起走", () => {
     });
   });
 });
+
+describe("pushUndo：快照共享引用（不做 JSON 深拷贝）", () => {
+  it("快照里的六表就是当时的 state 引用，后续编辑生成新数组、不污染快照", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [{ id: "l1", name: "", note: "", sort: 0 }],
+      events: [event("e1", "l1", 0)],
+      eras: [],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+    const before = useOutlineStore.getState();
+    useOutlineStore.getState().pushUndo();
+
+    const snapshot = useOutlineStore.getState().undoStack.at(-1);
+    expect(snapshot?.events).toBe(before.events);
+    expect(snapshot?.lanes).toBe(before.lanes);
+
+    // 走真实写路径：不可变更新 → 新数组，旧引用留在快照里做撤销底本
+    await useOutlineStore.getState().patchEvent("e1", { title: "改过的标题" });
+    expect(useOutlineStore.getState().events).not.toBe(before.events);
+    expect(snapshot?.events[0].title).toBe("e1");
+
+    useOutlineStore.getState().undo();
+    expect(useOutlineStore.getState().events[0].title).toBe("e1");
+  });
+});

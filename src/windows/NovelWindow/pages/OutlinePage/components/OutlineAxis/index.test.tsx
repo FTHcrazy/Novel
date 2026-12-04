@@ -7,7 +7,7 @@
  * 3. 时间段右键＝改名 / 改长度 / 前后新增（占位段无删除）；
  * 4. 浮卡＝头像 + 名字 + 收起与移除两个按钮（hover 展开由 CSS 负责）。
  */
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OutlineEventDTO, OutlineProjectDTO } from "@/shared/types/electron";
@@ -221,5 +221,53 @@ describe("浮卡结构", () => {
     // 牵线不再写 inline stroke：颜色由 .ol-free__line 的主题变量决定
     const line = document.querySelector(".ol-free__line");
     expect(line?.getAttribute("style")).toBeNull();
+  });
+});
+
+describe("虚拟化：只渲染视口内的卡片（§12.1）", () => {
+  /** jsdom 不做布局，clientWidth/Height 恒为 0：给个视口尺寸，虚拟区间才有意义 */
+  const stubViewport = (width: number, height: number): (() => void) => {
+    const savedW = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
+    const savedH = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+    Object.defineProperty(Element.prototype, "clientWidth", {
+      configurable: true,
+      get: () => width,
+    });
+    Object.defineProperty(Element.prototype, "clientHeight", {
+      configurable: true,
+      get: () => height,
+    });
+    return () => {
+      if (savedW) Object.defineProperty(Element.prototype, "clientWidth", savedW);
+      if (savedH) Object.defineProperty(Element.prototype, "clientHeight", savedH);
+    };
+  };
+
+  it("40 张卡只挂视口附近的一批，滚动后换批（首屏卡离场）", async () => {
+    useOutlineStore.setState({
+      events: Array.from({ length: 40 }, (_, index) =>
+        event(`e${index}`, index, `事件${index}`),
+      ),
+      eras: [],
+    });
+    const restore = stubViewport(1200, 800);
+    try {
+      renderAxis();
+      const first = document.querySelectorAll(".ol-cellcard").length;
+      expect(first).toBeGreaterThan(0);
+      expect(first).toBeLessThan(40);
+      expect(document.querySelector('[data-event-id="e0"]')).not.toBeNull();
+
+      const axis = document.querySelector(".ol-axis") as HTMLElement;
+      axis.scrollLeft = 30 * 252;
+      fireEvent.scroll(axis);
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-event-id="e30"]')).not.toBeNull();
+      });
+      expect(document.querySelector('[data-event-id="e0"]')).toBeNull();
+    } finally {
+      restore();
+    }
   });
 });

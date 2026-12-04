@@ -284,8 +284,6 @@ const asEraRange = (era: OutlineEraDTO): EraRange => ({
   toSlot: era.toSlot,
 });
 
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-
 /** 槽位变更路径统一收口：era 自适应（守卫 7/8） */
 function adaptEras(
   events: OutlineEventDTO[],
@@ -1344,13 +1342,18 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
 
   pushUndo: () => {
     const state = get();
+    // 快照存引用而不是深拷贝：store 里所有写路径都是不可变更新
+    // （map / filter / 展开），旧数组本身就成了冻结快照，叶子对象也不会被原地改。
+    // 之前逐表 JSON.parse(JSON.stringify(...))，每次编辑要把六表（正文单条上限
+    // 2 万字）序列化 + 反序列化，50 步栈常驻上百 MB——纯属为「万一有人原地改」
+    // 交的保费。守卫见同目录 useOutlineStore.test.ts「快照共享引用」用例。
     const snapshot: OutlineSnapshot = {
-      lanes: clone(state.lanes),
-      events: clone(state.events),
-      entities: clone(state.entities),
-      casts: clone(state.casts),
-      zones: clone(state.zones),
-      eras: clone(state.eras),
+      lanes: state.lanes,
+      events: state.events,
+      entities: state.entities,
+      casts: state.casts,
+      zones: state.zones,
+      eras: state.eras,
       selEventId: state.selEventId,
     };
     const stack = [...state.undoStack, snapshot];
