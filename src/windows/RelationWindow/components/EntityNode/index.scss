@@ -36,8 +36,9 @@
 .rel-node__type {
   flex: none;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: 4px;
   font-size: 12px;
+  font-weight: 400;
   line-height: 15px;
   white-space: nowrap;
 }
@@ -46,7 +47,7 @@
   flex: 1;
   min-width: 0;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--app-text);
   overflow: hidden;
   text-overflow: ellipsis;

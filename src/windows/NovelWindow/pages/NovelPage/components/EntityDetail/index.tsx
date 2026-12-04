@@ -87,13 +87,16 @@ const ALIAS_SPLIT = /[,，、;；\s]+/;
  * 必须与 `index.scss` 里 `.nv-edetail__appear-list` 的行盒保持一致：
  * Virtuoso 需要一个确切的行高来算滚动区间，给错会有跳白条。
  *
- * 38 = chip 内容行高（12px 字号 ≈ 18）+ 上下 padding 5×2 + 描边 1×2 + 行间距 8，
- * 与 `&__appear-list > div > div { padding-bottom: 8px }`（REQ-046 行间距 4→8）
- * 一一对应 —— 这两处是本项的唯一契约，改一边必须同步改另一边。
+ * 42 = chip 内容行高 18 + 上下 padding 5×2 + 描边 1×2 + 行间距 12。
+ * 行间距同时以内联 spacer 落在 itemContent 上（`APPEAR_ROW_GAP`，见下方
+ * Virtuoso 注释），SCSS 里 `__chip` 的行高 18px 与这里配套 —— 这三处是
+ * 本项的契约，改一边必须同步改其余。
  *
  * 导出供契约测试断言（`EntityDetail/index.test.tsx`）。
  */
-export const APPEAR_ROW_HEIGHT = 38;
+export const APPEAR_ROW_HEIGHT = 42;
+/** 出场章节行间距（px）：与 APPEAR_ROW_HEIGHT 配套（见上方契约注释） */
+export const APPEAR_ROW_GAP = 4;
 /** 列表封顶高度：超过就内部滚动，避免上千章把下方操作区推得很远 */
 const APPEAR_MAX_HEIGHT = 240;
 
@@ -836,16 +839,24 @@ export default function EntityDetail({
               data={appearances}
               computeItemKey={(_, item) => item.chapterId}
               itemContent={(_, item) => (
-                <Button
-                  className="nv-edetail__chip"
-                  title={`跳转到 ${item.label ? `${item.label}·` : ""}${item.title}`}
-                  onClick={() => onSelectChapter(item.chapterId)}
-                >
-                  {item.label && (
-                    <span className="nv-edetail__chip-no">{item.label}</span>
-                  )}
-                  <span className="nv-edetail__chip-title">{item.title}</span>
-                </Button>
+                // 行间距写在内联 spacer 上而不是 SCSS 子选择器：Virtuoso 的
+                // 行 wrapper 由它自己生成，层级随版本变（scroller > viewport >
+                // item-list > item 四层），`> div > div` 这种选择器命中过整段
+                // item-list 容器，行间距从未真正落到每一行。内联在行内容上，
+                // ResizeObserver 量出的 data-known-size 必然包含它 —— 虚拟
+                // 列表里唯一不会失效的写法。
+                <div style={{ paddingBottom: APPEAR_ROW_GAP }}>
+                  <Button
+                    className="nv-edetail__chip"
+                    title={`跳转到 ${item.label ? `${item.label}·` : ""}${item.title}`}
+                    onClick={() => onSelectChapter(item.chapterId)}
+                  >
+                    {item.label && (
+                      <span className="nv-edetail__chip-no">{item.label}</span>
+                    )}
+                    <span className="nv-edetail__chip-title">{item.title}</span>
+                  </Button>
+                </div>
               )}
             />
           </div>

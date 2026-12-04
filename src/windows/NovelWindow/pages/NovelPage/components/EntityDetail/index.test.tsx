@@ -4,7 +4,11 @@ import type { ReactNode } from "react";
 import * as sass from "sass";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NovelEntity, SettingCategory } from "../../types";
-import EntityDetail, { APPEAR_ROW_HEIGHT, SUB_COLLAPSE_THRESHOLD } from "./index";
+import EntityDetail, {
+  APPEAR_ROW_GAP,
+  APPEAR_ROW_HEIGHT,
+  SUB_COLLAPSE_THRESHOLD,
+} from "./index";
 
 // jsdom 没有真实布局，Virtuoso 视口高度为 0 导致不渲染任何行；
 // 测试中用平铺渲染等价替身，只保留 data + itemContent 的行为契约。
@@ -261,7 +265,7 @@ describe("EntityDetail：出场章节列表", () => {
     // 少条数：按行高自适应，不留一大片空白
     const short = box();
     expect(short).not.toBeNull();
-    expect(short!.style.height).toBe("76px"); // 2 行 × 38px（REQ-046 行高 34→38）
+    expect(short!.style.height).toBe("84px"); // 2 行 × 42px（行间距 8 → 12，行高 38 → 42）
 
     // 上千条：封顶 240px，剩下的交给容器内部滚动
     rerender(
@@ -583,18 +587,25 @@ describe("EntityDetail：小境界超长折叠（REQ-054）", () => {
 });
 
 /**
- * REQ-046：出场章节列表行间距 4 → 8，行高常量与 SCSS 成对同步。
+ * REQ-046：出场章节列表行间距 12，行高常量成对同步。
  *
- * 这是本项唯一的「常量与 SCSS 成对」契约：`APPEAR_ROW_HEIGHT` 给 Virtuoso
- * 换算滚动区间，SCSS 的 `padding-bottom` 决定真实行盒高度；两者不一致会出现
- * 跳白条 / 行错位 —— 且没有任何类型或构建错误提示你改漏了一边。
+ * 契约改为「常量与内联 spacer 成对」：`APPEAR_ROW_HEIGHT` 给 Virtuoso 换算
+ * 滚动区间，行间距以内联 spacer 落在 itemContent 上（`APPEAR_ROW_GAP`）——
+ * 虚拟列表里唯一保证被逐行测量计入的写法（SCSS 子选择器曾命中 item-list
+ * 容器而非每行，间距从未生效）。两者不一致会出现跳白条 / 行错位，且没有
+ * 任何类型或构建错误提示你改漏了一边。
  */
 describe("EntityDetail：出场列表行高契约（REQ-046）", () => {
-  it("APPEAR_ROW_HEIGHT 为 38（= 行盒 18 + padding 5×2 + 描边 1×2 + 行间距 8）", () => {
-    expect(APPEAR_ROW_HEIGHT).toBe(38);
+  it("APPEAR_ROW_HEIGHT 为 42（= 行盒 18 + padding 5×2 + 描边 1×2 + 行间距 12）", () => {
+    expect(APPEAR_ROW_HEIGHT).toBe(42);
   });
 
-  it("index.scss 的行间距与常量同步（padding-bottom: 8px）", () => {
+  it("APPEAR_ROW_GAP 为 12，且与 APPEAR_ROW_HEIGHT - 行盒 30 一致", () => {
+    expect(APPEAR_ROW_GAP).toBe(12);
+    expect(APPEAR_ROW_HEIGHT).toBe(30 + APPEAR_ROW_GAP);
+  });
+
+  it("index.scss 的 chip 行高钉在 18px（行盒 30 = 18 + 5×2 + 1×2）", () => {
     const css = sass
       .compile(
         path.resolve(
@@ -605,9 +616,9 @@ describe("EntityDetail：出场列表行高契约（REQ-046）", () => {
       )
       .css.replace(/\/\*[\s\S]*?\*\//g, "");
     const rule = css.match(
-      /\.nv-edetail__appear-list\s*>\s*div\s*>\s*div\s*\{([^}]*)\}/,
+      /\.nv-edetail__chip\.ant-btn\s*\{([^}]*)\}/,
     );
     expect(rule).not.toBeNull();
-    expect(rule![1]).toContain("padding-bottom: 8px");
+    expect(rule![1]).toContain("line-height: 18px");
   });
 });

@@ -108,3 +108,125 @@ describe("suggestNodeSpot：一键上图的落点", () => {
     expect(distance(far)).toBeGreaterThan(distance(near));
   });
 });
+
+describe("连通分量：各自成簇，拼版不重叠（实机反馈「两簇互相穿插」）", () => {
+  /** 卡片包围盒（与 EntityNode 的 190×40 对齐） */
+  const BOX = { width: 190, height: 40 };
+
+  function boxesOverlap(
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+  ): boolean {
+    return (
+      Math.abs(a.x - b.x) < BOX.width - 4 && Math.abs(a.y - b.y) < BOX.height - 4
+    );
+  }
+
+  it("两个互不相连的三角簇各自成形，簇间一条边都没有", () => {
+    const nodes = [
+      node("a1", "甲一"),
+      node("a2", "甲二"),
+      node("a3", "甲三"),
+      node("b1", "乙一"),
+      node("b2", "乙二"),
+      node("b3", "乙三"),
+    ];
+    const edges = [
+      edge("e1", "a1", "a2"),
+      edge("e2", "a2", "a3"),
+      edge("e3", "a3", "a1"),
+      edge("e4", "b1", "b2"),
+      edge("e5", "b2", "b3"),
+      edge("e6", "b3", "b1"),
+    ];
+    const points = layoutGraphNodes(nodes, edges);
+
+    // 两个簇的包围盒必须沿某一轴完全分开（挤在一起就是分量没拆）
+    const bbox = (ids: string[]) => {
+      const list = ids.map((id) => points.get(id)!);
+      return {
+        minX: Math.min(...list.map((p) => p.x)) - BOX.width / 2,
+        maxX: Math.max(...list.map((p) => p.x)) + BOX.width / 2,
+        minY: Math.min(...list.map((p) => p.y)) - BOX.height / 2,
+        maxY: Math.max(...list.map((p) => p.y)) + BOX.height / 2,
+      };
+    };
+    const a = bbox(["a1", "a2", "a3"]);
+    const b = bbox(["b1", "b2", "b3"]);
+    const separated =
+      a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY;
+    expect(separated).toBe(true);
+  });
+
+  it("枢纽带 12 个叶子：任意两张卡不叠在一起（密集枢纽也不能压卡）", () => {
+    const nodes = [node("hub", "陈歌"), ...Array.from({ length: 12 }, (_, i) => node(`l${i}`, `叶${i}`))];
+    const edges = nodes.slice(1).map((item, index) => edge(`e${index}`, "hub", item.id));
+    const points = layoutGraphNodes(nodes, edges);
+
+    const ids = nodes.map((item) => item.id);
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = i + 1; j < ids.length; j += 1) {
+        expect(
+          boxesOverlap(points.get(ids[i])!, points.get(ids[j])!),
+          `${ids[i]} 与 ${ids[j]} 的卡片叠在一起`,
+        ).toBe(false);
+      }
+    }
+  });
+});
+
+/**
+ * 实机反馈「整理后不重叠了，但一屏信息量不够」：旧的同心圆播种 + 大杆长把
+ * 链状图拉成竖到底的长条，右边整片空着。紧凑度必须钉死——否则调参时很容易
+ * 在「不重叠」达标后把布局重新撑散，而没有任何测试会红。
+ */
+describe("紧凑度：不重叠的同时一屏要装得下", () => {
+  const BOX = { width: 190, height: 40 };
+
+  function extent(points: Map<string, { x: number; y: number }>) {
+    const xs = [...points.values()].map((p) => p.x);
+    const ys = [...points.values()].map((p) => p.y);
+    return {
+      width: Math.max(...xs) - Math.min(...xs) + BOX.width,
+      height: Math.max(...ys) - Math.min(...ys) + BOX.height,
+    };
+  }
+
+  it("8 节点链压成扁块，不再是竖到底的长线", () => {
+    const nodes = Array.from({ length: 8 }, (_, i) => node(`n${i}`, `节点${i}`));
+    const edges = nodes.slice(1).map((item, index) => edge(`e${index}`, nodes[index].id, item.id));
+    const { width, height } = extent(layoutGraphNodes(nodes, edges));
+    // 链以前高 170×7≈1190；蛇形 3 列后应压到 ~800 宽 / ~400 高以内
+    expect(width).toBeLessThan(900);
+    expect(height).toBeLessThan(420);
+    expect(width).toBeGreaterThan(height);
+  });
+
+  it("主链 + 两个独立小簇：整体宽高比接近画布（不浪费半屏空白）", () => {
+    const ids = ["张衍", "残玉", "溥沧派", "善渊观", "德修观", "阅楼", "蚀文", "竹筹", "悦幸峰", "千人岩"];
+    const pairs = [
+      ["张衍", "残玉"], ["张衍", "溥沧派"], ["张衍", "善渊观"], ["善渊观", "溥沧派"],
+      ["善渊观", "德修观"], ["德修观", "阅楼"], ["阅楼", "蚀文"], ["蚀文", "竹筹"],
+      ["悦幸峰", "千人岩"],
+    ];
+    const points = layoutGraphNodes(
+      ids.map((id) => node(id, id)),
+      pairs.map((pair, index) => edge(`e${index}`, pair[0], pair[1])),
+    );
+    const { width, height } = extent(points);
+    const ratio = width / height;
+    // 画布 900×680 ≈ 1.32；旧竖链 ratio < 0.5。把区间卡在 [0.9, 2.2]
+    expect(ratio).toBeGreaterThan(0.9);
+    expect(ratio).toBeLessThan(2.2);
+    expect(width).toBeLessThan(900);
+    expect(height).toBeLessThan(600);
+  });
+
+  it("枢纽带 8 个叶子：整体仍在画布尺度内", () => {
+    const nodes = [node("hub", "枢纽"), ...Array.from({ length: 8 }, (_, i) => node(`l${i}`, `叶${i}`))];
+    const edges = nodes.slice(1).map((item, index) => edge(`e${index}`, "hub", item.id));
+    const { width, height } = extent(layoutGraphNodes(nodes, edges));
+    expect(width).toBeLessThan(900);
+    expect(height).toBeLessThan(600);
+  });
+});

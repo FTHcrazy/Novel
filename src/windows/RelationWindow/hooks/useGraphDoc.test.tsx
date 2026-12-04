@@ -86,6 +86,9 @@ function readWritten(configSet: ReturnType<typeof vi.fn>, callIndex = 0) {
     rev: number;
     autoSeeded: 0 | 1;
     members: Record<string, [number, number, 0 | 1]>;
+    /** 关系条数指纹（对账补齐用）；hidden = 用户显式移出的豁免名单 */
+    lc?: number;
+    hidden?: string[];
   };
 }
 
@@ -132,9 +135,12 @@ describe("首次打开：自动铺开并写回一次", () => {
 });
 
 describe("已有记忆：按成员集合裁画布，不重复写库", () => {
+  /** 与 source() 的关系条数一致的 lc：模拟「对账已完成」的既存记忆 */
+  const reconciled = { v: 2 as const, autoSeeded: 1 as const, lc: 1 };
+
   it("只把成员放上图，其余进池子", async () => {
     const { configSet } = installApi(
-      JSON.stringify({ v: 2, members: { e1: [10, 20, 1] }, rev: 5, autoSeeded: 1 }),
+      JSON.stringify({ ...reconciled, members: { e1: [10, 20, 1] }, rev: 5 }),
     );
     const { result } = renderHook(() => useGraphDoc(source()));
 
@@ -148,19 +154,78 @@ describe("已有记忆：按成员集合裁画布，不重复写库", () => {
   });
 
   it("成员为空数组 = 用户把图清空了，不再退化成自动铺开", async () => {
-    installApi(JSON.stringify({ v: 2, members: {}, rev: 2, autoSeeded: 1 }));
+    installApi(JSON.stringify({ ...reconciled, members: {}, rev: 2 }));
     const { result } = renderHook(() => useGraphDoc(source()));
 
     await waitFor(() => expect(result.current.status).toBe("ready"));
     expect(result.current.doc?.nodes).toHaveLength(0);
     expect(result.current.doc?.pool).toHaveLength(2);
   });
+
+  it("关系条数对账：lc 落后于库里（AI 推导在别处写入）→ 有边未上图的实体补上图", async () => {
+    // lc: 0 = 这份记忆写下后，库里又多了一条关系（如 AI 从正文推导落库）
+    const { configSet } = installApi(
+      JSON.stringify({ ...reconciled, lc: 0, members: { e1: [10, 20, 1] }, rev: 5 }),
+    );
+    const { result } = renderHook(() => useGraphDoc(source()));
+
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    // e2 有一条边、不是成员、也不在豁免名单 → 补上图
+    expect(result.current.doc?.nodes.map((node) => node.id).sort()).toEqual(["e1", "e2"]);
+    await waitFor(() => expect(configSet).toHaveBeenCalledTimes(1));
+    const written = readWritten(configSet);
+    expect(Object.keys(written.members).sort()).toEqual(["e1", "e2"]);
+    // e1 是用户摆过的坐标，补齐绝不移动
+    expect(written.members.e1).toEqual([10, 20, 1]);
+    expect(written.lc).toBe(1);
+  });
+
+  it("豁免名单：用户显式拖回池子的实体，对账不把它拖回来", async () => {
+    const { configSet } = installApi(
+      JSON.stringify({
+        v: 2,
+        autoSeeded: 1,
+        lc: 0,
+        members: { e1: [10, 20, 1] },
+        hidden: ["e2"],
+        rev: 5,
+      }),
+    );
+    const { result } = renderHook(() => useGraphDoc(source()));
+
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.doc?.nodes.map((node) => node.id)).toEqual(["e1"]);
+    expect(result.current.doc?.pool.map((node) => node.id)).toEqual(["e2"]);
+    await waitFor(() => expect(configSet).toHaveBeenCalledTimes(1));
+    const written = readWritten(configSet);
+    // lc 推进到当前值，豁免名单原样保留
+    expect(written.lc).toBe(1);
+    expect(written.hidden).toEqual(["e2"]);
+  });
+
+  it("拖回池子会记入豁免名单，重新上图即解除", async () => {
+    const { configSet } = installApi(
+      JSON.stringify({ ...reconciled, members: { e1: [10, 20, 1], e2: [30, 40, 1] }, rev: 1 }),
+    );
+    const { result } = renderHook(() => useGraphDoc(source()));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    act(() => result.current.removeNode("e2"));
+    await waitFor(() => expect(configSet).toHaveBeenCalledTimes(1));
+    expect(readWritten(configSet).hidden).toEqual(["e2"]);
+
+    act(() => result.current.addNode("e2", { x: 5, y: 6 }));
+    await waitFor(() => expect(configSet).toHaveBeenCalledTimes(2));
+    const written = readWritten(configSet, 1);
+    expect(written.hidden).toEqual([]);
+    expect(written.members.e2).toEqual([5, 6, 1]);
+  });
 });
 
 describe("拖入 / 移出：离散动作立刻落库", () => {
   it("拖入池中要素 → 成员多一个、坐标取落点、写回一次", async () => {
     const { configSet } = installApi(
-      JSON.stringify({ v: 2, members: { e1: [10, 20, 1] }, rev: 5, autoSeeded: 1 }),
+      JSON.stringify({ v: 2, members: { e1: [10, 20, 1] }, rev: 5, autoSeeded: 1, lc: 1 }),
     );
     const { result } = renderHook(() => useGraphDoc(source()));
     await waitFor(() => expect(result.current.status).toBe("ready"));
@@ -177,7 +242,7 @@ describe("拖入 / 移出：离散动作立刻落库", () => {
 
   it("移出画布只删成员，不碰关系数据", async () => {
     const { configSet } = installApi(
-      JSON.stringify({ v: 2, members: { e1: [10, 20, 1], e2: [30, 40, 1] }, rev: 1, autoSeeded: 1 }),
+      JSON.stringify({ v: 2, members: { e1: [10, 20, 1], e2: [30, 40, 1] }, rev: 1, autoSeeded: 1, lc: 1 }),
     );
     const { result } = renderHook(() => useGraphDoc(source()));
     await waitFor(() => expect(result.current.status).toBe("ready"));
@@ -198,6 +263,7 @@ describe("拖入 / 移出：离散动作立刻落库", () => {
         members: { e1: [10, 20, 1], ghost: [0, 0, 0] },
         rev: 1,
         autoSeeded: 1,
+        lc: 1,
       }),
     );
     const { result } = renderHook(() => useGraphDoc(source()));
@@ -213,7 +279,7 @@ describe("拖入 / 移出：离散动作立刻落库", () => {
 describe("拖动：去抖写库，松手一定会写", () => {
   it("连续移动不逐次写，静默后写最后一次坐标", async () => {
     const { configSet } = installApi(
-      JSON.stringify({ v: 2, members: { e1: [10, 20, 0] }, rev: 1, autoSeeded: 1 }),
+      JSON.stringify({ v: 2, members: { e1: [10, 20, 0] }, rev: 1, autoSeeded: 1, lc: 1 }),
     );
     const { result } = renderHook(() => useGraphDoc(source()));
     await waitFor(() => expect(result.current.status).toBe("ready"));
@@ -234,7 +300,7 @@ describe("拖动：去抖写库，松手一定会写", () => {
 
   it("未上图的 id 拖不动（不会凭空变成成员）", async () => {
     const { configSet } = installApi(
-      JSON.stringify({ v: 2, members: { e1: [10, 20, 0] }, rev: 1, autoSeeded: 1 }),
+      JSON.stringify({ v: 2, members: { e1: [10, 20, 0] }, rev: 1, autoSeeded: 1, lc: 1 }),
     );
     const { result } = renderHook(() => useGraphDoc(source()));
     await waitFor(() => expect(result.current.status).toBe("ready"));
@@ -253,6 +319,7 @@ describe("视口记忆（W-03 / RG-I-25b）", () => {
         members: { e1: [10, 20, 1] },
         rev: 3,
         autoSeeded: 1,
+        lc: 1,
         view: { k: 0.8, tx: -40, ty: 12 },
       }),
     );
@@ -299,5 +366,30 @@ describe("读失败：按空白打开，且不覆盖库里的记忆", () => {
       await result.current.flush();
     });
     expect(configSet).not.toHaveBeenCalled();
+  });
+});
+
+describe("整理布局：按当前成员重排并立刻落库", () => {
+  it("覆盖成员坐标、不动成员集合、池子里的要素不被拉回来", async () => {
+    const { configSet } = installApi(
+      JSON.stringify({
+        v: 2,
+        autoSeeded: 1,
+        lc: 1,
+        // 用户手动摆过的坐标：整理后应当被新布局覆盖
+        members: { e1: [10, 20, 1], e2: [10, 20, 1] },
+        rev: 3,
+      }),
+    );
+    const { result } = renderHook(() => useGraphDoc(source()));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    act(() => result.current.relayout());
+    await waitFor(() => expect(configSet).toHaveBeenCalledTimes(1));
+
+    const written = readWritten(configSet);
+    expect(Object.keys(written.members).sort()).toEqual(["e1", "e2"]);
+    // 两张卡原来叠在同一个点，整理后必须分开
+    expect(written.members.e1).not.toEqual(written.members.e2);
   });
 });

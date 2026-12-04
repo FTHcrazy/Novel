@@ -129,6 +129,10 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    /* 正文区**绝对不允许**横向滚动条（实机反馈）：CodeMirror 行有自动换行，
+       横向只会被异常的装饰层 / 绝对定位元素撑开 —— 一律裁掉，正文只能
+       被压缩换行，不许出现第二条滚动轴 */
+    overflow-x: hidden;
     position: relative;
   }
 

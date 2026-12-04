@@ -750,12 +750,10 @@
     height: 100%;
   }
 
-  /* Virtuoso 把每个 item 包一层绝对定位的 div，行间距只能由行内边距产生
-     （原先 flex-wrap 的 gap 在虚拟化后不生效）。行高必须与 TSX 里的
-     APPEAR_ROW_HEIGHT 对齐（REQ-046：行间距 4 → 8，常量同步 34 → 38） */
-  &__appear-list > div > div {
-    padding-bottom: 8px;
-  }
+  /* 行间距不再走这里：Virtuoso 的行 wrapper 层级随版本变，`> div > div`
+     曾命中整个 item-list 容器（padding 只落到列表末尾一次），行间距从未
+     真正生效。现改为 itemContent 内联 spacer（TSX 里 APPEAR_ROW_GAP），
+     虚拟列表的逐行测量必然计入。 */
 
   /* 出场章节行：整行可点的列表行（不是浮动药丸）—— 章名序号徽标 + 标题，
      hover 整行染主色弱底。虚拟化行内单行展示：过长标题截断，
@@ -783,13 +781,16 @@
     width: 100%;
     padding: 5px 10px;
     text-align: left;
+    /* 钉死 18px 行高：行盒 = 18 + padding 5×2 + 描边 1×2 = 30，加行间距 12
+       正好等于 APPEAR_ROW_HEIGHT 42（契约见 TSX 常量注释） */
+    line-height: 18px;
   }
 
   /* 章名序号（「第7章」）：主色弱底徽标，与标题文字拉开层级 */
   &__chip-no {
     flex: none;
     padding: 0 7px;
-    border-radius: var(--app-radius-pill);
+    border-radius: 4px;
     background: var(--app-primary-weak);
     color: var(--app-primary);
     font-size: 12px;

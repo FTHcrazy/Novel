@@ -41,6 +41,21 @@ export interface RelGraphDoc {
   rev: number;
   /** 首次自动铺开已完成（避免每次打开重跑播种 / 重写库） */
   autoSeeded: 0 | 1;
+  /**
+   * 上次写记忆时库里 usable 关系的总条数（缺省 = 旧记忆，装载时按「不一致」
+   * 处理补一次齐）。关系数据在别处（AI 推导 / 主窗口）新增后，画布成员集合
+   * 不会自己长 —— 装载时拿它跟当前条数对账，把「库里有边但不在画布」的实体
+   * 补上图；条数一致 = 用户可能刚整理过池子，绝不擅动。
+   */
+  lc?: number;
+  /**
+   * 用户**显式拖回池子**的实体 id：对账补齐的豁免名单。
+   *
+   * 没有它，「补齐库里有边的实体」会和「移出画布」打架 —— 用户刚把某张卡
+   * 拖回池子，下次打开对账又给拖回来，等于移出按钮失效。补齐只看「有边、
+   * 不是成员、且不在豁免名单」；重新点「上图」即从名单移除。
+   */
+  hidden?: string[];
 }
 
 export interface GraphPoint {
@@ -109,6 +124,8 @@ export function parseGraphDoc(raw: string | null | undefined): RelGraphDoc | nul
     members?: unknown;
     rev?: unknown;
     autoSeeded?: unknown;
+    lc?: unknown;
+    hidden?: unknown;
   };
   // 版本不匹配＝结构已变（v1 的 nodes/k/tx/ty/tf 完全不同），整条丢弃重播种
   if (rawDoc.v !== REL_GRAPH_DOC_VERSION) return null;
@@ -129,6 +146,16 @@ export function parseGraphDoc(raw: string | null | undefined): RelGraphDoc | nul
     members,
     rev: isFiniteNumber(rawDoc.rev) && rawDoc.rev >= 0 ? Math.floor(rawDoc.rev) : 0,
     autoSeeded: rawDoc.autoSeeded === 1 ? 1 : 0,
+    ...(isFiniteNumber(rawDoc.lc) && rawDoc.lc >= 0 ? { lc: Math.floor(rawDoc.lc) } : {}),
+    ...(Array.isArray(rawDoc.hidden)
+      ? {
+          hidden: [
+            ...new Set(
+              rawDoc.hidden.filter((id): id is string => typeof id === "string" && id !== ""),
+            ),
+          ],
+        }
+      : {}),
   };
 }
 
@@ -152,8 +179,29 @@ export function pruneMembers(
     if (validIds.has(id)) members[id] = tuple;
     else removed += 1;
   }
-  if (removed === 0) return { doc, removed: 0 };
-  return { doc: { ...doc, members }, removed };
+  // 豁免名单同步收口：要素删了，「隐藏过它」的记录没有意义
+  const hiddenBefore = doc.hidden;
+  const hidden = hiddenBefore?.filter((id) => validIds.has(id));
+  if (
+    removed === 0 &&
+    (hiddenBefore === undefined ||
+      (hidden !== undefined && hidden.length === hiddenBefore.length))
+  ) {
+    return { doc, removed: 0 };
+  }
+  return { doc: { ...doc, members, ...(hidden ? { hidden } : {}) }, removed };
+}
+
+/** 移出画布时记入豁免名单：对账补齐不再把它拖回来（用户显式整理） */
+export function withHidden(doc: RelGraphDoc, id: string): RelGraphDoc {
+  if (!id || doc.hidden?.includes(id)) return doc;
+  return { ...doc, hidden: [...(doc.hidden ?? []), id] };
+}
+
+/** 重新上图即从豁免名单移除 */
+export function withoutHidden(doc: RelGraphDoc, id: string): RelGraphDoc {
+  if (!doc.hidden?.includes(id)) return doc;
+  return { ...doc, hidden: doc.hidden.filter((item) => item !== id) };
 }
 
 /** 上图：新成员固定在该落点（fixed=1，用户拖进来的位置就是他要的位置） */

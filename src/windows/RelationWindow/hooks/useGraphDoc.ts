@@ -24,6 +24,8 @@ import {
   seedMembers,
   setViewport as withViewport,
   stampGraphDoc,
+  withHidden,
+  withoutHidden,
   withMember,
   withMemberPosition,
   withoutMember,
@@ -93,6 +95,11 @@ export interface UseGraphDocResult {
   moveNode: (id: string, point: GraphPoint) => void;
   /** 视口变化（缩放 / 平移结束）：与坐标共用同一条去抖写库 */
   saveViewport: (view: GraphViewport) => void;
+  /**
+   * 按自动布局重新整理**当前画布上的**成员（池子里的不拉回来）。
+   * 覆盖手动摆放的坐标，走与拖入相同的「离散动作立刻落库」通道。
+   */
+  relayout: () => void;
 }
 
 export function useGraphDoc(
@@ -286,6 +293,36 @@ export function useGraphDoc(
         needPersist = true;
       }
 
+      /*
+       * ── 关系条数对账（实机报障：AI 从正文推导关系写入后，图上不出现）──
+       *
+       * 上图判定是「成员集合优先」：AI 推导 / 主窗口写入的新关系，两端不在
+       * 成员集合里就会被派生层整个过滤掉 —— 图永远停在写入前的样子。
+       *
+       * 记忆里存 `lc`（上次写记忆时的关系总条数）：装载时与当前条数对账，
+       * 不一致 = 关系数据在别处变过 → 把「库里有边但不在画布」的实体按布局
+       * 补上图（只补缺，绝不移动用户摆过的坐标）；条数一致 = 用户可能刚把
+       * 某些节点拖回池子整理过，绝不擅动。旧记忆没有 lc 字段 → 首次装载
+       * 对一次账，之后每个写库入口都带着最新的 lc。
+       */
+      const currentLinkCount = src.baseDoc.diagnostics.linkCount;
+      if (doc.lc !== currentLinkCount) {
+        const layout = layoutGraphNodes(src.baseDoc.nodes, src.baseDoc.edges);
+        const exempt = new Set(doc.hidden ?? []);
+        const tops = src.baseDoc.all
+          .filter(
+            (node) =>
+              node.linked && !doc.members[node.id] && !exempt.has(node.id),
+          )
+          .map((node) => ({
+            id: node.id,
+            point: layout.get(node.id) ?? { x: 0, y: 0 },
+          }));
+        const topUp = seedMembers(doc, tops);
+        doc = { ...topUp.doc, lc: currentLinkCount };
+        needPersist = true;
+      }
+
       commitMemory(doc);
       setStatus("ready");
 
@@ -411,14 +448,19 @@ export function useGraphDoc(
   const addNode = useCallback(
     (id: string, point: GraphPoint) => {
       if (!validIds.has(id)) return;
-      apply((current) => withMember(pruneMembers(current, validIds).doc, id, point), true);
+      // 上图即解除「移出豁免」：对账补齐不再特殊对待这张卡
+      apply((current) => {
+        const pruned = pruneMembers(current, validIds).doc;
+        return withoutHidden(withMember(pruned, id, point), id);
+      }, true);
     },
     [apply, validIds],
   );
 
   const removeNode = useCallback(
     (id: string) => {
-      apply((current) => withoutMember(current, id), true);
+      // 移出 = 显式整理：记入豁免名单，对账补齐不再把它拖回画布
+      apply((current) => withHidden(withoutMember(current, id), id), true);
     },
     [apply],
   );
@@ -437,6 +479,35 @@ export function useGraphDoc(
     },
     [apply],
   );
+
+  /**
+   * 重新整理布局（工具栏「整理布局」）。
+   *
+   * 只重排**当前画布上的成员**：池子里的节点是用户显式移出的，不能借这次
+   * 重排又被拖回来。布局输入取 baseDoc 的节点 / 边（全量关系），但只保留
+   * 成员端点 —— 这样成员之间的边一条不少，同时对外的连接不会把布局撑开。
+   *
+   * 走 `persist = true`（离散动作立刻落库）：这次重排覆盖的是用户手动摆过的
+   * 坐标，多等一个去抖窗口都可能被关窗兜底前的崩溃吞掉。
+   */
+  const relayout = useCallback(() => {
+    if (!doc || !baseDoc) return;
+    const memberIds = new Set(doc.nodes.map((node) => node.id));
+    const nodes = baseDoc.nodes.filter((node) => memberIds.has(node.id));
+    if (nodes.length === 0) return;
+    const edges = baseDoc.edges.filter(
+      (edge) => memberIds.has(edge.source) && memberIds.has(edge.target),
+    );
+    const layout = layoutGraphNodes(nodes, edges);
+    apply((current) => {
+      let next = current;
+      for (const node of nodes) {
+        const point = layout.get(node.id);
+        if (point) next = withMemberPosition(next, node.id, point);
+      }
+      return next;
+    }, true);
+  }, [apply, baseDoc, doc]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
@@ -503,6 +574,7 @@ export function useGraphDoc(
       removeNode,
       moveNode,
       saveViewport,
+      relayout,
     }),
     [
       doc,
@@ -521,6 +593,7 @@ export function useGraphDoc(
       removeNode,
       moveNode,
       saveViewport,
+      relayout,
     ],
   );
 }

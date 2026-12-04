@@ -186,6 +186,20 @@ export function useNovelPageShell(deps: NovelPageShellDeps) {
     syncAppearances(d.chapters, terms);
   }, [d.chapters, terms]);
 
+  /**
+   * 正文懒加载后的全书回填（实机报障：要素「出场章节」只剩 7 条）。
+   *
+   * 元数据装载里未加载章的 content 是空串，上面的索引只能扫到零星几章
+   * 已加载的正文 —— 出场章节列表、出场角标全都不全。这里在装载 / 章节集合
+   * 变化后对全部章节做一次后台 `ensureAll`：拉取与扫描两侧都是分批调度
+   * （让出主线程），编辑器首屏不受影响；回填完成后自动保存依旧只重扫
+   * 正在写的那一章。全量已在缓存时 ensureAll 直接空跑，不产生 IPC。
+   */
+  useEffect(() => {
+    if (!d.activeWorkId) return;
+    void d.ensureAllContents(d.chapters.map((chapter) => chapter.id));
+  }, [d.activeWorkId, d.chapters, d.ensureAllContents]);
+
   // 切作品先清索引：上一本书的倒排索引留着会短暂读到别的书的出场章
   useEffect(() => {
     return () => resetAppearances();

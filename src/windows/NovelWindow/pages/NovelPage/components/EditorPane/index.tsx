@@ -244,7 +244,9 @@ const buildTheme = (settings: EditorSettings) =>
     },
     ".cm-scroller": {
       fontFamily: "var(--nv-paper-font, inherit)",
-      overflow: "auto",
+      overflowY: "auto",
+      // 同 .nv-editor__scroll 的口径：正文永远不出横向滚动条（换行兜底）
+      overflowX: "hidden",
     },
     ".cm-cursor, .cm-dropCursor": {
       borderLeftWidth: "2px",

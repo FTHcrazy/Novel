@@ -248,9 +248,33 @@ export default function RelationWindowApp() {
           relation: link.relation,
         })),
       });
-      return Boolean(result);
+      if (!result) return false;
+      /*
+       * AI 推导写入的关系，两端多半不在画布成员集合里 —— 上图判定按成员
+       * 集合过滤，不自动补上的话新边会被派生层整个吞掉（实机报障：AI 写入
+       * 后图不变）。落库成功 = 作者确认过要上图，所以这里直接把不在画布的
+       * 端点按螺旋落点补进来；已在画布的端点不动坐标。用户**显式拖回池子**
+       * 的端点（豁免名单）尊重其整理成果，不强行上图 —— 池子里的关联数
+       * 徽标仍看得到这条新关系。
+       */
+      const doc = graph.snapshot();
+      const members = doc?.members ?? {};
+      const exempt = new Set(doc?.hidden ?? []);
+      let spot = graph.positions.size;
+      const seen = new Set<string>();
+      for (const link of links) {
+        for (const endpoint of [link.fromId, link.toId]) {
+          if (!endpoint || members[endpoint] || exempt.has(endpoint) || seen.has(endpoint)) {
+            continue;
+          }
+          seen.add(endpoint);
+          graph.addNode(endpoint, suggestNodeSpot(spot));
+          spot += 1;
+        }
+      }
+      return true;
     },
-    [commit],
+    [commit, graph],
   );
 
   const suggest = useRelationSuggest({
@@ -578,7 +602,12 @@ export default function RelationWindowApp() {
           <p className="rel-window__hint">当前没有打开的作品。</p>
         )}
 
-        {doc && (
+        {/*
+          ⚠️ 必须 `graph.status === "ready"` 才渲染画布：装载间隙 memory 还是
+          null，派生会退化成「自动铺开」（全部有关系实体上图）—— 先渲染一帧
+          全图、记忆套上来又缩回去，就是实机反馈的「新图一闪而过又回到老的」。
+        */}
+        {doc && graph.status === "ready" && (
           <div className="rel-window__main">
             <EntityPool
               nodes={doc.all}
@@ -603,6 +632,7 @@ export default function RelationWindowApp() {
               onRemoveNode={graph.removeNode}
               onMoveNode={graph.moveNode}
               onViewportChange={graph.saveViewport}
+              onRelayout={graph.relayout}
               onOpenNode={openEntityInMain}
               onConnectDraft={handleConnectDraft}
               rootRef={canvasRootRef}

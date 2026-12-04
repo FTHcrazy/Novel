@@ -19,8 +19,15 @@
  * 删关系只能回主窗口右栏（W-17 只读边界）。
  */
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type Ref } from "react";
-import { Button, Dropdown } from "antd";
-import { DownOutlined, ExpandOutlined, MinusOutlined, PlusOutlined, DownloadOutlined } from "@ant-design/icons";
+import { Button, Dropdown, Popconfirm } from "antd";
+import {
+  ApartmentOutlined,
+  DownOutlined,
+  ExpandOutlined,
+  MinusOutlined,
+  PlusOutlined,
+  DownloadOutlined,
+} from "@ant-design/icons";
 import {
   Background,
   BackgroundVariant,
@@ -44,6 +51,7 @@ import type { CustomEntityTypeDef } from "@/shared/novel/entity-model";
 import type { RelationGraphDoc } from "@/shared/novel/relation-graph";
 import EntityNode, { type EntityFlowNode } from "../EntityNode";
 import FloatingEdge from "../FloatingEdge";
+import { computeEdgeAnchorShifts } from "./anchor-shifts";
 import { REL_NODE_DND_TYPE } from "../EntityPool";
 import type { GraphPoint, GraphViewport } from "../../utils/graph-doc";
 import { resolveDensity } from "../../utils/graph-density";
@@ -75,6 +83,11 @@ export interface RelationCanvasProps {
   onOpenNode?: (nodeId: string) => void;
   /** 用户从手柄拖到了另一张卡：把两端交给上层校验并弹确认 */
   onConnectDraft: (sourceId: string, targetId: string) => void;
+  /**
+   * 按自动布局重新整理当前画布（覆盖手动摆放的坐标）。
+   * 现存的图是用户摆过的，算法升级不会自动生效 —— 这个入口让用户主动重排。
+   */
+  onRelayout?: () => void;
   /** 导出：App 层持有取景 hook，这里只放按钮 + 把根节点 ref 交出去 */
   rootRef?: Ref<HTMLDivElement>;
   exporting?: boolean;
@@ -110,6 +123,7 @@ function CanvasInner({
   rootRef,
   exporting = false,
   onExport,
+  onRelayout,
 }: RelationCanvasProps) {
   const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
   const metaOf = useMemo(() => createTypeMetaResolver(customTypes), [customTypes]);
@@ -163,6 +177,11 @@ function CanvasInner({
   /** 缩放很小的时候手柄要加大（见 EntityNode/index.scss） */
   const [zoomedOut, setZoomedOut] = useState(false);
 
+  const anchorShifts = useMemo(
+    () => computeEdgeAnchorShifts(doc.edges, positions),
+    [doc.edges, positions],
+  );
+
   const flowEdges = useMemo<Edge[]>(
     () =>
       doc.edges.map((edge) => {
@@ -201,9 +220,14 @@ function CanvasInner({
           labelBgStyle: { fill: "var(--app-surface)", stroke: "var(--app-border)" },
           labelBgPadding: [6, 3] as [number, number],
           labelBgBorderRadius: 4,
+          data: {
+            // 扇形锚点：枢纽节点的多条边沿边框错开出线点（见 computeEdgeAnchorShifts）
+            sourceShift: anchorShifts.get(edge.id)?.sourceShift ?? 0,
+            targetShift: anchorShifts.get(edge.id)?.targetShift ?? 0,
+          },
         };
       }),
-    [doc.edges, plan, selectedEdgeId, exporting],
+    [anchorShifts, doc.edges, plan, selectedEdgeId, exporting],
   );
 
   const handleNodesChange = useCallback((changes: NodeChange<EntityFlowNode>[]) => {
@@ -337,6 +361,21 @@ function CanvasInner({
           >
             适应画布
           </Button>
+          {/* 手动摆过的图不会被新算法自动重排（坐标是用户财产），整理入口放这里：
+              确认后按当前成员集合重算布局并立即写回，覆盖手动位置 */}
+          {onRelayout && (
+            <Popconfirm
+              title="按自动布局重新整理？"
+              description="当前手动摆放的卡片位置会被覆盖，关系数据不受影响。"
+              okText="整理"
+              cancelText="取消"
+              onConfirm={onRelayout}
+            >
+              <Button size="small" className="rel-canvas__btn" icon={<ApartmentOutlined />}>
+                整理布局
+              </Button>
+            </Popconfirm>
+          )}
           <Dropdown
             trigger={["click"]}
             menu={{
