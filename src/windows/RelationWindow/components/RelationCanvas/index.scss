@@ -126,8 +126,14 @@
   --ant-button-default-border-color: var(--app-border);
   --ant-button-default-color: var(--app-text-secondary);
   --ant-button-default-hover-bg: var(--app-surface-hover);
-  --ant-button-default-hover-border-color: var(--app-border-strong);
+  /* hover 只换底色与文字色：描边色保持与常态一致。
+     原来 hover 会把 border-color 换成 border-strong，1px 描边的视觉粗细一变，
+     整排按钮就像抖了一下（实机反馈）。要强调 hover 有底色已经够了。 */
+  --ant-button-default-hover-border-color: var(--app-border);
   --ant-button-default-hover-color: var(--app-text);
+  /* antd 6 的 hover 分支走 --ant-btn-border-color-hover；两套变量都钉住，
+     避免版本内两套 token 只有一套被覆盖时又出现描边跳变 */
+  --ant-btn-border-color-hover: var(--app-border);
 }
 
 .rel-canvas__fit.ant-btn {

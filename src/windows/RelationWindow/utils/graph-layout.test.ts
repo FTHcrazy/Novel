@@ -89,6 +89,69 @@ describe("layoutGraphNodes", () => {
   });
 });
 
+describe("分层布局：层次读得出、交叉少（实机二轮整改）", () => {
+  /**
+   * 关系图是「谁属于谁、谁在哪里」的树状结构，手动整理时人也是按层摆的。
+   * 力导向给不出层次（同一对父子可能上下颠倒），这两条把「按层排」钉死。
+   */
+  it("树形图按深度横向展开：同层 x 相同，子层严格在父层右侧", () => {
+    // root 度数必须唯一最高：度数打平时按 id 选根，"c" 与 "root" 同为 3 度会让
+    // id 更小的 c 当根，层次整体反过来（这正是布局可复现但反直觉的地方）
+    const nodes = ["root", "a", "b", "c", "d", "a1", "c1", "c2"].map((id) => node(id, id));
+    const edges = [
+      edge("e1", "root", "a"),
+      edge("e2", "root", "b"),
+      edge("e3", "root", "c"),
+      edge("e4", "root", "d"),
+      edge("e5", "a", "a1"),
+      edge("e6", "c", "c1"),
+      edge("e7", "c", "c2"),
+    ];
+    const points = layoutGraphNodes(nodes, edges);
+
+    // root 独占第 0 层；a/b/c/d 第 1 层；a1/c1/c2 第 2 层
+    expect(points.get("root")!.x).toBeLessThan(points.get("a")!.x);
+    for (const id of ["a", "b", "c", "d"]) {
+      expect(points.get(id)!.x).toBe(points.get("a")!.x);
+    }
+    for (const id of ["a1", "c1", "c2"]) {
+      expect(points.get(id)!.x).toBe(points.get("a1")!.x);
+      expect(points.get(id)!.x).toBeGreaterThan(points.get("a")!.x);
+    }
+  });
+
+  it("层内重心排序抵消输入顺序：子节点跟着父节点排，不按数据顺序排", () => {
+    // 故意把 g2 放在 g1 前面：正确的输出应当由「谁是谁的子」决定。
+    // r 必须度数唯一最高（三个子），否则度数打平时按 id 选根，层次会变形
+    const nodes = ["r", "c1", "c2", "c3", "g2", "g1"].map((id) => node(id, id));
+    const edges = [
+      edge("e1", "r", "c1"),
+      edge("e2", "r", "c2"),
+      edge("e3", "r", "c3"),
+      edge("e4", "c1", "g1"),
+      edge("e5", "c2", "g2"),
+    ];
+    const points = layoutGraphNodes(nodes, edges);
+
+    // c1 在 c2 上面 → 它的子 g1 也必须在 g2 上面（否则两条边交叉）
+    expect(points.get("c1")!.y).toBeLessThan(points.get("c2")!.y);
+    expect(points.get("g1")!.y).toBeLessThan(points.get("g2")!.y);
+  });
+
+  it("层内超过 4 个折列：一列不会竖到看不见头", () => {
+    // 一个枢纽带 9 个叶子：第 2 层折成 3 列，纵向不超过 4 行
+    const nodes = [node("hub", "枢纽"), ...Array.from({ length: 9 }, (_, i) => node(`l${i}`, `叶${i}`))];
+    const edges = nodes.slice(1).map((item, index) => edge(`e${index}`, "hub", item.id));
+    const points = layoutGraphNodes(nodes, edges);
+
+    const leaves = nodes.slice(1).map((item) => points.get(item.id)!);
+    const xs = new Set(leaves.map((point) => point.x));
+    const ys = new Set(leaves.map((point) => point.y));
+    expect(xs.size).toBe(3); // 9 个 / 每列 4 个 = 3 列
+    expect(ys.size).toBe(4); // 最多叠 4 行
+  });
+});
+
 describe("suggestNodeSpot：一键上图的落点", () => {
   it("确定性：同样的序号给同一个点", () => {
     expect(suggestNodeSpot(3)).toEqual(suggestNodeSpot(3));

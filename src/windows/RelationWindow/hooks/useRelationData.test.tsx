@@ -191,6 +191,43 @@ describe("反向同步（S4 / W-16）", () => {
     expect(result.current.state.data.links.filter((link) => link.id === "l2")).toHaveLength(1);
   });
 
+  it("created 后 baseDoc 同步重派生（AI 写完关系要能一键整理）", async () => {
+    const { emit, result } = await ready();
+    if (result.current.state.status !== "ready") return;
+    expect(result.current.state.data.baseDoc.diagnostics.linkCount).toBe(1);
+
+    // 新增一条「同对端点」的关系：派生层会合并成一条边，edgeCount 不变，
+    // 只有 linkCount 能反映「库里的关系变了」——整理布局正是靠这份派生取边
+    act(() =>
+      emit("novel-links-changed", {
+        workId: "w1",
+        created: [
+          {
+            id: "l2",
+            fromType: "character",
+            fromId: "e1",
+            toType: "location",
+            toId: "e2",
+            relation: "师徒",
+          },
+        ],
+      }),
+    );
+
+    if (result.current.state.status !== "ready") return;
+    // 只换 links 不重派生时这里仍是 1：整理会拿缺了新边的旧拓扑去算位置
+    expect(result.current.state.data.baseDoc.diagnostics.linkCount).toBe(2);
+  });
+
+  it("removed 后 baseDoc 同步收缩（布局输入不能留着已删的边）", async () => {
+    const { emit, result } = await ready();
+    act(() => emit("novel-links-changed", { workId: "w1", removed: ["l1"] }));
+
+    if (result.current.state.status !== "ready") return;
+    expect(result.current.state.data.baseDoc.diagnostics.linkCount).toBe(0);
+    expect(result.current.state.data.baseDoc.diagnostics.edgeCount).toBe(0);
+  });
+
   it("relations：改关系名只换字，不新增行", async () => {
     const { emit, result } = await ready();
     act(() => emit("novel-links-changed", { workId: "w1", relations: [{ id: "l1", relation: "故乡" }] }));

@@ -551,7 +551,12 @@ export function useGraphDoc(
           let next = current;
           for (const node of nodes) {
             const point = layout.get(node.id);
-            if (point) next = withMemberPosition(next, node.id, point);
+            // 用 withMember 而不是 withMemberPosition：整理是「按现状重排整张
+            // 画布」，画布上每一张卡都必须落到新坐标。withMemberPosition 对
+            // 不在成员集合里的 id 是**静默返回原对象** —— 一旦有卡是回退布局
+            // 撑着显示的（AI 补点被 validIds 拦下、旧记忆没有该成员等），
+            // 整理就会对它完全无效，用户看到的是「点了没反应」。
+            if (point) next = withMember(next, node.id, point);
           }
           return next;
         }, true);

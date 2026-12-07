@@ -225,7 +225,23 @@ export function useRelationData(workId: string | null | undefined): UseRelationD
       }
 
       if (!changed) return current;
-      return { status: "ready", data: { ...data, links } };
+      /**
+       * ⚠️ 关系变了 `baseDoc` 必须跟着重派生。
+       *
+       * `baseDoc` 是「不套成员集合」的缺省派生，`useGraphDoc` 的整理布局拿它当
+       * 布局输入（节点全集 + 全量边）。过去这里只换 `links`，`baseDoc` 停在
+       * 增量合并前的旧图 —— 表现正是实机报障「AI 从正文写完关系，点一键整理
+       * 没反应，刷新一次再点才有效」：整理用的是缺了新边的旧拓扑，算出来的
+       * 位置与原来的图几乎一样。重派生是纯函数（几百实体 < 5ms），增量频率
+       * 也低，没必要为省这点算力留一个「图与记忆不同步」的坑。
+       */
+      const baseDoc = buildRelationGraph({
+        workId: data.workId,
+        entities: data.entities,
+        links,
+        settings: data.settings,
+      });
+      return { status: "ready", data: { ...data, links, baseDoc } };
     });
   }, []);
 

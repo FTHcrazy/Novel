@@ -137,12 +137,22 @@
   gap: 6px;
   padding: 4px 6px;
   border-radius: 6px;
-  border: 1px solid transparent;
+  /*
+   * 描边不参与 hover。
+   *
+   * antd 6 的 hover 分支会把 `border` 整个简写重设一遍（`--ant-btn-border-width`
+   * + `--ant-btn-border-style` + `--ant-btn-border-color-hover`），而常态的
+   * `border: 1px solid transparent` 是组件自己写的 —— hover 一到，那圈描边
+   * 出现，行内的盒子跟着变，整列出场条目上下抖一次（实机红框处）。
+   * 这里把宽度钉成 0，hover 只换底色与文字色，几何完全不动。
+   */
+  border: 0;
+  --ant-btn-border-width: 0px;
+  --ant-btn-border-color-hover: transparent;
   color: var(--app-text);
   font-size: 12px;
   --ant-btn-bg-color-hover: var(--app-surface-hover);
   --ant-btn-text-color-hover: var(--app-text);
-  --ant-btn-border-color-hover: var(--app-border);
 }
 
 .rel-card__dir {

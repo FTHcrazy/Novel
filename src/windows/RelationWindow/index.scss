@@ -118,3 +118,18 @@ body {
   line-height: 1.7;
   color: var(--app-text-secondary);
 }
+
+/*
+ * 弹层让开 34px 窗口拖动带（AGENTS 铁律 14 / §6.1.2）。
+ *
+ * antd 的遮罩与包裹层都是 `position: fixed; inset: 0` —— 一开弹框，顶栏的
+ * 最小化 / 关闭连同「从正文推断关系」「刷新」一起被压在遮罩下面，既点不到、
+ * 看着也发暗（实机报障）。这里把两者的上边从拖动带下沿算起：`bottom: 0`
+ * 仍在，高度自动收窄，弹框照旧在本窗口内容区居中。
+ *
+ * 只写在本窗口的 index.scss：窗口级样式各自就近，主窗口的弹层不受影响。
+ */
+.ant-modal-mask,
+.ant-modal-wrap {
+  top: var(--app-window-header-height, 34px);
+}
