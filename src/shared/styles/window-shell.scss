@@ -99,3 +99,42 @@ html.has-window-shell.is-window-maximized {
 .ant-drawer-mask {
   border-radius: var(--window-shell-radius);
 }
+
+// ── 弹层（Modal / Drawer）让开窗口拖动带 ─────────────────────────
+//
+// 遮罩与包裹层都是 `position: fixed; inset: 0`，从窗口顶端 0 铺起，
+// 把 WindowHeader 那条 34px 的标题栏（含右侧最小化/最大化/关闭）一起压暗 ——
+// 真机表现就是「一开弹窗，标题栏变成灰条、按钮看不清」。这里按窗口顶部的
+// 实际高度把整个弹层往下锚，只让出标题栏，不留下面的空隙。
+//
+// 让开量走变量而不是直接写 34px：
+// - 只有**真的渲染了** WindowHeader 的窗口才该让（登录窗没有标题栏，
+//   让它让出 34px 会在顶部留一条穿帮的白缝）；
+// - `:has()` 让「有没有标题栏」由 DOM 自己回答，不必七个窗口各抄一份。
+//
+// 变量名与 `--window-shell-radius` 同族：它是**窗口外壳的几何量**，由本文件
+// 定义、不随主题变，所以不带 `--app-` 前缀（那个前缀留给 themes.scss 里的
+// 主题 token，`theme-tokens.test.ts` 会拒收别处的 `--app-*` 定义）。
+//
+// 特异度：antd 的遮罩是 `.ant-modal-root .ant-modal-mask`（(0,2,0)）。
+// 裸写 `.ant-modal-mask`（(0,1,0)）会被它压住、遮罩照旧盖顶 —— 实机复现过。
+// 前缀一个 `body` 抬到 (0,2,1)，既不依赖样式表注入顺序，也不用 !important。
+//
+// `height: auto` 不能省：只挪 top 不改高度的话，antd 的 `height: 100%` 会
+// 从 34px 处**再**撑满一屏，底边多出 34px 溢出（滚到底还能看到空档）。
+// 上下都锚住（top + bottom）即可精确铺满标题栏以下的内容区。
+//
+// 抽屉面板自身的 `top` 由各抽屉按 `--app-window-header-height` 另行让出
+// （见 AiRescueDrawer / GlobalInspirationDrawer / SettingsDrawer）；
+// 这里只管 mask —— 否则遮罩仍会盖住标题栏。
+html.has-window-shell:has(.window-header) {
+  --window-shell-header-offset: var(--app-window-header-height, 34px);
+}
+
+body .ant-modal-root .ant-modal-mask,
+body .ant-modal-root .ant-modal-wrap,
+body .ant-drawer .ant-drawer-mask {
+  top: var(--window-shell-header-offset, 0px);
+  bottom: 0;
+  height: auto;
+}

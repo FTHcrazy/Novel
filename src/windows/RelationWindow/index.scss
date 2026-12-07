@@ -122,19 +122,7 @@ body {
 /*
  * 弹层让开 34px 窗口拖动带（AGENTS 铁律 14 / §6.1.2）。
  *
- * antd 的遮罩与包裹层都是 `position: fixed; inset: 0`，且选择器是
- * `.ant-modal-root .ant-modal-mask`（(0,2,0)）。上一版只写 `.ant-modal-mask`
- * （(0,1,0)）被它压住，遮罩照旧盖住顶栏 —— 实机复现。这里前面垫一个 `body`
- * 把特异度抬到 (0,2,1)，不依赖样式表注入顺序、也不用 !important。
- *
- * 同时把 mask 的 `height: 100%` 改成 auto：只挪 top 不改高度的话，遮罩会从
- * 34px 起再撑满一屏，底边多出 34px 溢出。上下都锚住即可铺满内容区。
- *
- * 只写在本窗口的 index.scss：窗口级样式各自就近，主窗口的弹层不受影响。
+ * 这条已经**收口到 `shared/styles/window-shell.scss`**（所有窗口 `@use` 同一份，
+ * Modal / Drawer 一起覆盖、靠 `:has(.window-header)` 判断窗口有没有标题栏）。
+ * 原先这里有一份窗口级副本，修一处漏一处 —— 删掉，只留这句指路。
  */
-body .ant-modal-root .ant-modal-mask,
-body .ant-modal-root .ant-modal-wrap {
-  top: var(--app-window-header-height, 34px);
-  bottom: 0;
-  height: auto;
-}
