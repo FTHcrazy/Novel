@@ -35,7 +35,11 @@ import type {
   OutlineLaneDTO,
   OutlineZoneDTO,
 } from "@/shared/types/electron";
-import { compactedEras, maxSlotOf } from "../../store/useOutlineStore";
+import {
+  compactedEras,
+  maxSlotOf,
+  PLACEHOLDER_ERA_ID,
+} from "../../store/useOutlineStore";
 import { sharedSearchHits } from "../../search-hits";
 import {
   asChain,
@@ -51,6 +55,8 @@ import type { AxisViewport } from "./use-viewport";
 
 /** 空占格集合：无卡泳道共用一份，避免每次渲染新建 Set */
 const EMPTY_CELLS: Set<string> = new Set();
+/** 空成员表：无成员区域共用一份（渲染层 return null，不新建数组） */
+const EMPTY_EVENTS: OutlineEventDTO[] = [];
 
 export interface AxisGeometryInput {
   dir: AxisDirection;
@@ -74,6 +80,8 @@ export interface AxisGeometry {
   slotCount: number;
   chainMap: Map<string, ChainEvent[]>;
   zoneMembers: (zone: OutlineZoneDTO) => OutlineEventDTO[];
+  /** 区域视觉区间（成员卡槽位收包）：裁剪与嵌套判定同源 */
+  zoneRanges: Map<string, { lane: string; from: number; to: number }>;
   zoneDepth: Map<string, number>;
   zoneNestByLane: Map<string, number>;
   laneBands: LaneBand[];
@@ -92,6 +100,10 @@ export interface AxisGeometry {
   rowPitch: number;
   slotRange: { from: number; to: number };
   laneRange: { from: number; to: number };
+  /** 视口内的区域（已按 sort 排序）：区域轮廓不做全量渲染 */
+  visibleZones: OutlineZoneDTO[];
+  /** 视口内的时间段（占位段恒保留） */
+  visibleEras: OutlineEraDTO[];
   visibleEvents: OutlineEventDTO[];
   castsByEvent: Map<string, OutlineCastDTO[]>;
   chainIndexOf: Map<string, { index: number; size: number }>;
@@ -144,45 +156,73 @@ export function useAxisGeometry(input: AxisGeometryInput): AxisGeometry {
   }, [sortedLanes, events]);
 
   /** 区域成员（渲染唯一口径）：显式 memberIds 优先——同槽堆叠多卡时槽号区间
-   *  表达不了「只包选中几张」；空数组（旧数据 / 兜底）退回槽号区间收包 */
-  const zoneMembers = useCallback(
-    (zone: OutlineZoneDTO): OutlineEventDTO[] => {
-      const ids =
-        zone.memberIds && zone.memberIds.length > 0
-          ? new Set(zone.memberIds)
-          : null;
-      return events.filter(
-        (event) =>
-          event.laneId === zone.laneId &&
-          (ids
-            ? ids.has(event.id)
-            : event.slot >= zone.fromSlot && event.slot <= zone.toSlot),
+   *  表达不了「只包选中几张」；空数组（旧数据 / 兜底）退回槽号区间收包。
+   *
+   *  按泳道先分桶、再逐 zone 只扫本泳道事件：此前每个 zone 都 filter 全量
+   *  events，而 zone 在每次渲染（含 hover 改色）都会重跑一遍（评审 P2-12）。
+   *  成员表随 events / zones 变化建一次，渲染层只查表。 */
+  const zoneMembersOf = useMemo(() => {
+    const byLane = new Map<string, OutlineEventDTO[]>();
+    for (const event of events) {
+      if (event.laneId === null) continue;
+      const bucket = byLane.get(event.laneId);
+      if (bucket) bucket.push(event);
+      else byLane.set(event.laneId, [event]);
+    }
+    const map = new Map<string, OutlineEventDTO[]>();
+    for (const zone of zones) {
+      const ids = zone.memberIds?.length ? new Set(zone.memberIds) : null;
+      const laneEvents = byLane.get(zone.laneId);
+      if (!laneEvents) {
+        map.set(zone.id, EMPTY_EVENTS);
+        continue;
+      }
+      map.set(
+        zone.id,
+        ids
+          ? laneEvents.filter((event) => ids.has(event.id))
+          : laneEvents.filter(
+              (event) =>
+                event.slot >= zone.fromSlot && event.slot <= zone.toSlot,
+            ),
       );
-    },
-    [events],
+    }
+    return map;
+  }, [events, zones]);
+
+  const zoneMembers = useCallback(
+    (zone: OutlineZoneDTO): OutlineEventDTO[] =>
+      zoneMembersOf.get(zone.id) ?? EMPTY_EVENTS,
+    [zoneMembersOf],
   );
+
+  /** 区域视觉区间 = 成员卡的槽位收包（ZoneLayer 画的不是 fromSlot/toSlot 本身） */
+  const zoneRanges = useMemo(() => {
+    const map = new Map<string, { lane: string; from: number; to: number }>();
+    for (const zone of zones) {
+      const members = zoneMembersOf.get(zone.id) ?? EMPTY_EVENTS;
+      if (members.length === 0) continue; // 空区不渲染，不参与嵌套
+      let from = Number.POSITIVE_INFINITY;
+      let to = Number.NEGATIVE_INFINITY;
+      for (const member of members) {
+        if (member.slot < from) from = member.slot;
+        if (member.slot > to) to = member.slot;
+      }
+      map.set(zone.id, { lane: zone.laneId, from, to });
+    }
+    return map;
+  }, [zones, zoneMembersOf]);
 
   /**
    * 区域嵌套深度：同泳道内两个区域**重叠**时，跨度大的当外层（框定范围大的
    * 区域包在外面、小的依次在内）；包含关系自然满足，跨度相等按 id 决胜负，
-   * 保证包含关系单向、深度无环。视觉区间 = 成员卡的槽位收包
-   * （ZoneLayer 画的不是 fromSlot/toSlot 本身）。
+   * 保证包含关系单向、深度无环。
    */
   const zoneDepth = useMemo(() => {
-    const ranges = new Map<string, { lane: string; from: number; to: number }>();
-    for (const zone of zones) {
-      const members = zoneMembers(zone);
-      if (members.length === 0) continue; // 空区不渲染，不参与嵌套
-      ranges.set(zone.id, {
-        lane: zone.laneId,
-        from: Math.min(...members.map((event) => event.slot)),
-        to: Math.max(...members.map((event) => event.slot)),
-      });
-    }
     const depth = new Map<string, number>();
-    for (const [id, range] of ranges) {
+    for (const [id, range] of zoneRanges) {
       let level = 0;
-      for (const [otherId, other] of ranges) {
+      for (const [otherId, other] of zoneRanges) {
         if (otherId === id || other.lane !== range.lane) continue;
         const overlaps = other.from <= range.to && other.to >= range.from;
         if (!overlaps) continue;
@@ -193,7 +233,7 @@ export function useAxisGeometry(input: AxisGeometryInput): AxisGeometry {
       depth.set(id, level);
     }
     return depth;
-  }, [zones, zoneMembers]);
+  }, [zoneRanges]);
 
   /** 每条泳道的最大嵌套深度：行带按它加高顶部留白，嵌套标签不压时代带 */
   const zoneNestByLane = useMemo(() => {
@@ -381,6 +421,37 @@ export function useAxisGeometry(input: AxisGeometryInput): AxisGeometry {
     [events, layout, slotRange, laneRange],
   );
 
+  /**
+   * 可见区域（视口裁剪）与可见时代段。
+   *
+   * 卡片虚拟化之后，框与线仍在全量渲染：区域轮廓本身是「成员格 × 邻居」的
+   * 推演，几百个区域全量跑一遍，滚动时每帧都在付（评审 P2-12 的延伸）。区域
+   * 按「泳道可见 + 区间与可见槽相交」裁剪；时代段只按槽区间裁剪（数量少，
+   * 但同一份区间判断没必要每帧重复）。均按 sort 保序输出，渲染层不再排序。
+   */
+  const visibleZones = useMemo(() => {
+    const list: OutlineZoneDTO[] = [];
+    for (const zone of [...zones].sort((a, b) => a.sort - b.sort)) {
+      const li = laneIndex.get(zone.laneId);
+      if (li === undefined || !within(laneRange, li)) continue;
+      const range = zoneRanges.get(zone.id);
+      if (!range) continue;
+      if (range.to < slotRange.from || range.from > slotRange.to) continue;
+      list.push(zone);
+    }
+    return list;
+  }, [zones, zoneRanges, laneIndex, laneRange, slotRange]);
+
+  const visibleEras = useMemo(
+    () =>
+      compacted.filter(
+        (era) =>
+          era.id === PLACEHOLDER_ERA_ID ||
+          (era.toSlot >= slotRange.from && era.fromSlot <= slotRange.to),
+      ),
+    [compacted, slotRange],
+  );
+
   /* ── 每卡 O(N) 查找的公共索引：一遍建好，渲染时只查表 ──
      此前 renderCard 里每卡 casts.filter（N×M）、laneChain.findIndex（ΣK²）、
      EventCard 内 new Map(entities)（N×E），500 卡 × 500 实体是十万量级。 */
@@ -438,13 +509,14 @@ export function useAxisGeometry(input: AxisGeometryInput): AxisGeometry {
     return map;
   }, [zones, zoneMembers]);
 
-  return {
+  return useMemo(() => ({
     sortedLanes,
     laneIndex,
     compacted,
     slotCount,
     chainMap,
     zoneMembers,
+    zoneRanges,
     zoneDepth,
     zoneNestByLane,
     laneBands,
@@ -462,8 +534,40 @@ export function useAxisGeometry(input: AxisGeometryInput): AxisGeometry {
     slotRange,
     laneRange,
     visibleEvents,
+    visibleZones,
+    visibleEras,
     castsByEvent,
     chainIndexOf,
     entitiesById,
-  };
+  }), [
+    sortedLanes,
+    laneIndex,
+    compacted,
+    slotCount,
+    chainMap,
+    zoneMembers,
+    zoneRanges,
+    zoneDepth,
+    zoneNestByLane,
+    laneBands,
+    fallbackBand,
+    searchHits,
+    layout,
+    chainNo,
+    colBands,
+    colX,
+    cardBoxes,
+    zonesByEvent,
+    laneCardCells,
+    cardH,
+    rowPitch,
+    slotRange,
+    laneRange,
+    visibleEvents,
+    visibleZones,
+    visibleEras,
+    castsByEvent,
+    chainIndexOf,
+    entitiesById,
+  ]);
 }

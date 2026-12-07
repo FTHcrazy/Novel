@@ -6,7 +6,7 @@
  * 凹形 / 环形都能贴卡走（zone-shape.ts）。这段推演对每个区域独立、与画布其余
  * 部分无耦合，单独成组件后主画布只按 zone 列表 map 一遍。
  */
-import type { CSSProperties, ReactElement } from "react";
+import { memo, type CSSProperties, type ReactElement } from "react";
 import {
   EV_W,
   GUTTER,
@@ -30,34 +30,40 @@ import {
 } from "./axis-geometry";
 import type { AxisGeometry } from "./use-axis-geometry";
 
+/**
+ * 区域上的动作：合成一个对象传入，父层用 useMemo 稳住引用。
+ * 逐个回调传参会让 `memo` 恒失效——父层每次渲染都新建箭头函数，
+ * 区域层于是跟着 hover / 拖拽一起重算轮廓（评审 P2-12）。
+ */
+export interface ZoneActions {
+  /** 指针进入区域（框线 / 标签）：成员卡联动描边 */
+  enter: (zoneId: string) => void;
+  /** 指针离开区域：只在「当前 hover 仍是自己」时清除，避免遮叠框互相清掉 */
+  leave: (zoneId: string) => void;
+  rename: (zoneId: string, name: string) => void;
+  remove: (zoneId: string) => void;
+  openStyleMenu: (menu: { x: number; y: number; zoneId: string }) => void;
+}
+
 export interface ZoneLayerProps {
   zone: OutlineZoneDTO;
   dir: AxisDirection;
+  /** 几何对象由 useAxisGeometry 整体 memo，引用稳定 */
   geo: AxisGeometry;
   hotZone: string | null;
-  /** 指针进入区域（框线 / 标签）：成员卡联动描边 */
-  onEnterZone: (zoneId: string) => void;
-  /** 指针离开区域：只在「当前 hover 仍是自己」时清除，避免遮叠框互相清掉 */
-  onLeaveZone: (zoneId: string) => void;
   editingZone: string | null;
   onEditingZone: (zoneId: string | null) => void;
-  onRename: (zoneId: string, name: string) => void;
-  onDelete: (zoneId: string) => void;
-  onOpenStyleMenu: (menu: { x: number; y: number; zoneId: string }) => void;
+  actions: ZoneActions;
 }
 
-export default function ZoneLayer({
+function ZoneLayer({
   zone,
   dir,
   geo,
   hotZone,
-  onEnterZone,
-  onLeaveZone,
   editingZone,
   onEditingZone,
-  onRename,
-  onDelete,
-  onOpenStyleMenu,
+  actions,
 }: ZoneLayerProps): ReactElement | null {
   const {
     laneIndex,
@@ -96,7 +102,7 @@ export default function ZoneLayer({
       placeholder="输入区域名称"
       onCommit={(value) => {
         onEditingZone(null);
-        if (value) onRename(zone.id, value);
+        if (value) actions.rename(zone.id, value);
       }}
     />
   ) : (
@@ -109,13 +115,13 @@ export default function ZoneLayer({
         aria-label="删除区域"
         onClick={(e) => {
           e.stopPropagation();
-          onDelete(zone.id);
+          actions.remove(zone.id);
         }}
         onKeyDown={(e) => {
           if (e.key !== "Enter" && e.key !== " ") return;
           e.preventDefault();
           e.stopPropagation();
-          onDelete(zone.id);
+          actions.remove(zone.id);
         }}
       >
         ✕
@@ -127,14 +133,14 @@ export default function ZoneLayer({
     title: zone.name || "未命名区域（双击改名）",
     onDoubleClick: () => onEditingZone(zone.id),
     // 标签也接入 hover 高亮（框线悬停区小，标签是最稳的悬停目标）
-    onPointerEnter: () => onEnterZone(zone.id),
-    onPointerLeave: () => onLeaveZone(zone.id),
+    onPointerEnter: () => actions.enter(zone.id),
+    onPointerLeave: () => actions.leave(zone.id),
     // 设计稿：区域标签右键＝样式浮层（形状 / 线条 / 填充 / 颜色 / 删除）
     onContextMenu: (e: React.MouseEvent<HTMLSpanElement>) => {
       e.preventDefault();
       e.stopPropagation();
       const rect = e.currentTarget.getBoundingClientRect();
-      onOpenStyleMenu({ x: rect.left, y: rect.bottom + 6, zoneId: zone.id });
+      actions.openStyleMenu({ x: rect.left, y: rect.bottom + 6, zoneId: zone.id });
     },
     style: { "--zc": color } as CSSProperties,
   };
@@ -151,6 +157,8 @@ export default function ZoneLayer({
   // 别的线之后，中间留下的空槽、空堆层不再把区域轮廓断成两块；已被非成员卡
   // 占住的格不补——仍然不圈无关卡
   const laneCardCells = geo.laneCardCells(zone.laneId);
+  /** 成员格集合：cells × members 的 `some` 是平方项，换成 Set 查表 */
+  const memberKeys = new Set(memberCells.map((c) => `${c.slot},${c.stack}`));
   let loSlot = Number.POSITIVE_INFINITY;
   let hiSlot = Number.NEGATIVE_INFINITY;
   let loStack = Number.POSITIVE_INFINITY;
@@ -166,10 +174,8 @@ export default function ZoneLayer({
   const cells: { col: number; row: number }[] = [];
   for (let slot = loSlot; slot <= hiSlot; slot += 1) {
     for (let stack = loStack; stack <= hiStack; stack += 1) {
-      const isMember = memberCells.some(
-        (c) => c.slot === slot && c.stack === stack,
-      );
-      if (!isMember && laneCardCells.has(`${slot},${stack}`)) continue;
+      const key = `${slot},${stack}`;
+      if (!memberKeys.has(key) && laneCardCells.has(key)) continue;
       occupied.add(`${slot},${stack}`);
       cells.push(
         dir === "h" ? { col: slot, row: stack } : { col: stack, row: slot },
@@ -299,8 +305,8 @@ export default function ZoneLayer({
           d={pathD}
           className="ol-band__hit"
           fillRule="evenodd"
-          onPointerEnter={() => onEnterZone(zone.id)}
-          onPointerLeave={() => onLeaveZone(zone.id)}
+          onPointerEnter={() => actions.enter(zone.id)}
+          onPointerLeave={() => actions.leave(zone.id)}
         />
       </svg>
       <span
@@ -312,3 +318,5 @@ export default function ZoneLayer({
     </div>
   );
 }
+
+export default memo(ZoneLayer);

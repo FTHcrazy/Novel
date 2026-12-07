@@ -61,7 +61,7 @@ import {
 } from "./axis-geometry";
 import { ContextMenu, ZoneStyleMenu, type MenuEntry } from "./axis-parts";
 import FloatLayer from "./FloatLayer";
-import ZoneLayer from "./ZoneLayer";
+import ZoneLayer, { type ZoneActions } from "./ZoneLayer";
 import { EraRail, EraStrip, type EraPreview } from "./EraLayer";
 import LaneHead from "./LaneHead";
 import LinkLayer from "./LinkLayer";
@@ -215,6 +215,8 @@ export default function OutlineAxis() {
     zonesByEvent,
     rowPitch,
     visibleEvents,
+    visibleZones,
+    visibleEras,
     castsByEvent,
     chainIndexOf,
     entitiesById,
@@ -464,6 +466,18 @@ export default function OutlineAxis() {
     );
   };
 
+  /** 区域动作：一份引用走到底，避免 hover / 拖拽时区域层被新回调拖着重算 */
+  const zoneActions = useMemo<ZoneActions>(
+    () => ({
+      enter: (zoneId: string) => setHotZone(zoneId),
+      leave: leaveZone,
+      rename: (zoneId, name) => void patchZone(zoneId, { name }),
+      remove: (zoneId) => void deleteZone(zoneId),
+      openStyleMenu: setZoneMenu,
+    }),
+    [leaveZone, patchZone, deleteZone, setZoneMenu],
+  );
+
   const renderZone = (zone: OutlineZoneDTO): React.ReactNode => (
     <ZoneLayer
       key={zone.id}
@@ -471,13 +485,9 @@ export default function OutlineAxis() {
       dir={dir}
       geo={geo}
       hotZone={hotZone}
-      onEnterZone={setHotZone}
-      onLeaveZone={leaveZone}
       editingZone={editingZone}
       onEditingZone={setEditingZone}
-      onRename={(zoneId, name) => void patchZone(zoneId, { name })}
-      onDelete={(zoneId) => void deleteZone(zoneId)}
-      onOpenStyleMenu={setZoneMenu}
+      actions={zoneActions}
     />
   );
 
@@ -634,7 +644,7 @@ export default function OutlineAxis() {
   );
 
   const eraLayerProps = {
-    eras: compacted,
+    eras: visibleEras,
     slotCount,
     events,
     preview: eraPreview,
@@ -699,7 +709,7 @@ export default function OutlineAxis() {
               </div>
             );
           })}
-          {[...zones].sort((a, b) => a.sort - b.sort).map(renderZone)}
+          {visibleZones.map(renderZone)}
           {visibleEvents.map(renderCard)}
           {highlight}
           {linksLayer}
@@ -743,7 +753,7 @@ export default function OutlineAxis() {
                 <div className="ol-vcol__sp" />
               </div>
             ))}
-            {[...zones].sort((a, b) => a.sort - b.sort).map(renderZone)}
+            {visibleZones.map(renderZone)}
             {visibleEvents.map(renderCard)}
             {highlight}
             {linksLayer}

@@ -224,25 +224,25 @@ describe("浮卡结构", () => {
   });
 });
 
-describe("虚拟化：只渲染视口内的卡片（§12.1）", () => {
-  /** jsdom 不做布局，clientWidth/Height 恒为 0：给个视口尺寸，虚拟区间才有意义 */
-  const stubViewport = (width: number, height: number): (() => void) => {
-    const savedW = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
-    const savedH = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
-    Object.defineProperty(Element.prototype, "clientWidth", {
-      configurable: true,
-      get: () => width,
-    });
-    Object.defineProperty(Element.prototype, "clientHeight", {
-      configurable: true,
-      get: () => height,
-    });
-    return () => {
-      if (savedW) Object.defineProperty(Element.prototype, "clientWidth", savedW);
-      if (savedH) Object.defineProperty(Element.prototype, "clientHeight", savedH);
-    };
+/** jsdom 不做布局，clientWidth/Height 恒为 0：给个视口尺寸，虚拟区间才有意义 */
+function stubViewport(width: number, height: number): () => void {
+  const savedW = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
+  const savedH = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+  Object.defineProperty(Element.prototype, "clientWidth", {
+    configurable: true,
+    get: () => width,
+  });
+  Object.defineProperty(Element.prototype, "clientHeight", {
+    configurable: true,
+    get: () => height,
+  });
+  return () => {
+    if (savedW) Object.defineProperty(Element.prototype, "clientWidth", savedW);
+    if (savedH) Object.defineProperty(Element.prototype, "clientHeight", savedH);
   };
+}
 
+describe("虚拟化：只渲染视口内的卡片（§12.1）", () => {
   it("40 张卡只挂视口附近的一批，滚动后换批（首屏卡离场）", async () => {
     useOutlineStore.setState({
       events: Array.from({ length: 40 }, (_, index) =>
@@ -271,6 +271,54 @@ describe("虚拟化：只渲染视口内的卡片（§12.1）", () => {
         expect(container.querySelector('[data-event-id="e30"]')).not.toBeNull();
       });
       expect(container.querySelector('[data-event-id="e0"]')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("虚拟化：区域轮廓同样只渲染视口内的（评审 P2-12）", () => {
+  it("40 个区域只挂视口附近的一批，滚动后远处区域才出现", async () => {
+    useOutlineStore.setState({
+      events: Array.from({ length: 40 }, (_, index) =>
+        event(`e${index}`, index, `事件${index}`),
+      ),
+      // 一个区域只包一张卡：区域区间 = 成员槽位，视口外的整块不渲染
+      zones: Array.from({ length: 40 }, (_, index) => ({
+        id: `z${index}`,
+        laneId: "l1",
+        name: `区域${index}`,
+        note: "",
+        colorSlot: "",
+        shape: "box" as const,
+        solid: false,
+        filled: false,
+        fromSlot: index,
+        toSlot: index,
+        memberIds: [`e${index}`],
+        sort: index,
+      })),
+      eras: [],
+    });
+    const restore = stubViewport(1200, 800);
+    const { container } = render(
+      <App>
+        <OutlineAxis />
+      </App>,
+    );
+    try {
+    const first = container.querySelectorAll(".ol-band").length;
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(20);
+    expect(container.textContent).not.toContain("区域30");
+
+    const axis = container.querySelector(".ol-axis") as HTMLElement;
+    axis.scrollLeft = 30 * 252;
+    fireEvent.scroll(axis);
+
+    await waitFor(() => {
+      expect(container.textContent).toContain("区域30");
+    });
     } finally {
       restore();
     }
