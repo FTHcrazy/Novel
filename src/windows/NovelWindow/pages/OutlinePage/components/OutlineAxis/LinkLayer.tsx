@@ -6,9 +6,11 @@
  * 走左右）、跨格错位大走圆角肘、有卡挡路从中点绕行（links.ts）。断口落在路径
  * 两端中点，双击可重接——「首次引导气泡」是这一层独有的本地状态，一并搬进来。
  */
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { memo, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Button } from "antd";
 import {
+  boxesInRect,
+  buildBoxGrid,
   chainLinkPath,
   type AxisDirection,
   type Box,
@@ -22,6 +24,8 @@ export interface LinkLayerProps {
   sortedLanes: OutlineLaneDTO[];
   chainMap: Map<string, ChainEvent[]>;
   cardBoxes: Map<string, Box>;
+  /** 视口内的事件 id：两端都不在视口里的连线不画（虚拟化的收尾） */
+  visibleIds?: ReadonlySet<string>;
   onSelectEvent: (eventId: string) => void;
   /** 双击断口＝接回（breakBefore 置 false） */
   onRejoin: (eventId: string) => void;
@@ -30,11 +34,15 @@ export interface LinkLayerProps {
 /** 首次断口引导看过就不再出现（localStorage 跨会话记住） */
 const HINT_KEY = "ol-break-hint";
 
-export default function LinkLayer({
+/** 障碍查询向外扩的量：曲线绕行 / 圆角肘都不会超出「两卡包围盒 + 这段」 */
+const OBSTACLE_MARGIN = 80;
+
+function LinkLayer({
   dir,
   sortedLanes,
   chainMap,
   cardBoxes,
+  visibleIds,
   onSelectEvent,
   onRejoin,
 }: LinkLayerProps): ReactElement {
@@ -42,16 +50,27 @@ export default function LinkLayer({
   const links = useMemo(() => {
     const items: ChainLink[] = [];
     const breaks: { eventId: string; x: number; y: number }[] = [];
-    const all = [...cardBoxes.values()];
+    // 障碍先按网格分桶：真正挡路的只可能是两卡包围盒附近的卡，此前每条线
+    // 都扫全量（300 卡 ≈ 36 万次比较/次重算，评审 P2-11）
+    const grid = buildBoxGrid(cardBoxes.values());
     for (const lane of sortedLanes) {
       const chain = chainMap.get(lane.id) ?? [];
       for (let i = 0; i < chain.length - 1; i += 1) {
         const from = chain[i];
         const to = chain[i + 1];
+        // 两端都不在视口：连线整条不可见，连路径都不用算
+        if (visibleIds && !visibleIds.has(from.id) && !visibleIds.has(to.id)) {
+          continue;
+        }
         const a = cardBoxes.get(from.id);
         const b = cardBoxes.get(to.id);
         if (!a || !b) continue;
-        const obstacles = all.filter((box) => box !== a && box !== b);
+        const obstacles = boxesInRect(grid, {
+          left: Math.min(a.left, b.left) - OBSTACLE_MARGIN,
+          top: Math.min(a.top, b.top) - OBSTACLE_MARGIN,
+          right: Math.max(a.right, b.right) + OBSTACLE_MARGIN,
+          bottom: Math.max(a.bottom, b.bottom) + OBSTACLE_MARGIN,
+        }).filter((box) => box !== a && box !== b);
         const link = chainLinkPath(a, b, dir, obstacles, from.slot === to.slot);
         if (to.breakBefore) {
           breaks.push({
@@ -65,7 +84,7 @@ export default function LinkLayer({
       }
     }
     return { items, breaks };
-  }, [dir, sortedLanes, chainMap, cardBoxes]);
+  }, [dir, sortedLanes, chainMap, cardBoxes, visibleIds]);
 
   const [hintSeen, setHintSeen] = useState(
     () => localStorage.getItem(HINT_KEY) === "1",
@@ -145,3 +164,5 @@ export default function LinkLayer({
     </>
   );
 }
+
+export default memo(LinkLayer);

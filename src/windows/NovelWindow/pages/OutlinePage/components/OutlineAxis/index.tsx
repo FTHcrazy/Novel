@@ -621,14 +621,23 @@ export default function OutlineAxis() {
   );
 
   /* 连线层（横/纵共用）：推进链箭头 SVG + 断口按钮，同一份几何两种主轴 */
+  const visibleIds = useMemo(
+    () => new Set(visibleEvents.map((event) => event.id)),
+    [visibleEvents],
+  );
+  const rejoinChain = useCallback(
+    (eventId: string) => void patchEvent(eventId, { breakBefore: false }),
+    [patchEvent],
+  );
   const linksLayer = (
     <LinkLayer
       dir={dir}
       sortedLanes={sortedLanes}
       chainMap={chainMap}
       cardBoxes={cardBoxes}
+      visibleIds={visibleIds}
       onSelectEvent={selectEvent}
-      onRejoin={(eventId) => void patchEvent(eventId, { breakBefore: false })}
+      onRejoin={rejoinChain}
     />
   );
 
