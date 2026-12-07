@@ -390,11 +390,16 @@
     border-radius: 50%;
   }
 
-  &:hover &__rm.ant-btn {
+  /* hover 与「行内有焦点」都要露出：`display: none` 的元素不进 tab 序列，
+     所以必须靠行内主按钮拿到焦点先把 ✕ 显出来，Tab 才落得到它上面
+     —— 否则纯键盘用户只能删整条事件再重加 */
+  &:hover &__rm.ant-btn,
+  &:focus-within &__rm.ant-btn {
     display: inline-flex;
   }
 
-  &:hover &__go {
+  &:hover &__go,
+  &:focus-within &__go {
     opacity: 1;
   }
 }

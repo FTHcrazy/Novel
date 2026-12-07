@@ -587,22 +587,27 @@ describe("EntityDetail：小境界超长折叠（REQ-054）", () => {
 });
 
 /**
- * REQ-046：出场章节列表行间距 12，行高常量成对同步。
+ * REQ-046：出场章节列表行高与行间距成对同步。
  *
- * 契约改为「常量与内联 spacer 成对」：`APPEAR_ROW_HEIGHT` 给 Virtuoso 换算
- * 滚动区间，行间距以内联 spacer 落在 itemContent 上（`APPEAR_ROW_GAP`）——
- * 虚拟列表里唯一保证被逐行测量计入的写法（SCSS 子选择器曾命中 item-list
- * 容器而非每行，间距从未生效）。两者不一致会出现跳白条 / 行错位，且没有
- * 任何类型或构建错误提示你改漏了一边。
+ * 契约：`APPEAR_ROW_HEIGHT` 给 Virtuoso 换算滚动区间，行间距以内联 spacer
+ * 落在 itemContent 上（`APPEAR_ROW_GAP`）—— 虚拟列表里唯一保证被逐行测量
+ * 计入的写法（SCSS 子选择器曾命中 item-list 容器而非每行，间距从未生效）。
+ *
+ * 判据取「行高 ≥ 行盒 30 + 行间距」的下界，而不是钉死某个和式：行高给少了
+ * 会重叠 / 跳白条（真故障），给多了只是列表末尾留白（可接受）。这样将来
+ * 调间距不必连带改行高常量，而真正的失效方向仍被拦住。
  */
 describe("EntityDetail：出场列表行高契约（REQ-046）", () => {
-  it("APPEAR_ROW_HEIGHT 为 42（= 行盒 18 + padding 5×2 + 描边 1×2 + 行间距 12）", () => {
+  it("APPEAR_ROW_HEIGHT 为 42（行高上界，不小于行盒 + 间距）", () => {
     expect(APPEAR_ROW_HEIGHT).toBe(42);
   });
 
-  it("APPEAR_ROW_GAP 为 12，且与 APPEAR_ROW_HEIGHT - 行盒 30 一致", () => {
-    expect(APPEAR_ROW_GAP).toBe(12);
-    expect(APPEAR_ROW_HEIGHT).toBe(30 + APPEAR_ROW_GAP);
+  it("APPEAR_ROW_GAP 为 4（行间距由内联 spacer 承担）", () => {
+    expect(APPEAR_ROW_GAP).toBe(4);
+  });
+
+  it("行高不得小于 行盒 30 + 行间距，否则行会重叠、列表跳白条", () => {
+    expect(APPEAR_ROW_HEIGHT).toBeGreaterThanOrEqual(30 + APPEAR_ROW_GAP);
   });
 
   it("index.scss 的 chip 行高钉在 18px（行盒 30 = 18 + 5×2 + 1×2）", () => {

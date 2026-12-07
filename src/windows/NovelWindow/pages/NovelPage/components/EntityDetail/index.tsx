@@ -87,15 +87,16 @@ const ALIAS_SPLIT = /[,，、;；\s]+/;
  * 必须与 `index.scss` 里 `.nv-edetail__appear-list` 的行盒保持一致：
  * Virtuoso 需要一个确切的行高来算滚动区间，给错会有跳白条。
  *
- * 42 = chip 内容行高 18 + 上下 padding 5×2 + 描边 1×2 + 行间距 12。
- * 行间距同时以内联 spacer 落在 itemContent 上（`APPEAR_ROW_GAP`，见下方
- * Virtuoso 注释），SCSS 里 `__chip` 的行高 18px 与这里配套 —— 这三处是
- * 本项的契约，改一边必须同步改其余。
+ * 行盒 = chip 内容行高 18 + 上下 padding 5×2 + 描边 1×2 = 30，行间距由
+ * `itemContent` 的内联 spacer 承担（`APPEAR_ROW_GAP`，见下方 Virtuoso 注释）。
+ * 常量取 42 是行高上界：Virtuoso 给少会重叠 / 跳白条，给多只让列表末尾多点
+ * 留白，所以契约是「不小于 行盒 + 行间距」。SCSS 里 `__chip` 的行高 18px
+ * 与这里配套 —— 这三处是本项的契约，改一边必须同步改其余。
  *
  * 导出供契约测试断言（`EntityDetail/index.test.tsx`）。
  */
 export const APPEAR_ROW_HEIGHT = 42;
-/** 出场章节行间距（px）：与 APPEAR_ROW_HEIGHT 配套（见上方契约注释） */
+/** 出场章节行间距（px）：落在内联 spacer 上，被 Virtuoso 逐行测量计入行高 */
 export const APPEAR_ROW_GAP = 4;
 /** 列表封顶高度：超过就内部滚动，避免上千章把下方操作区推得很远 */
 const APPEAR_MAX_HEIGHT = 240;

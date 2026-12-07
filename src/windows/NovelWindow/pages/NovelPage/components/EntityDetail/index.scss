@@ -781,8 +781,8 @@
     width: 100%;
     padding: 5px 10px;
     text-align: left;
-    /* 钉死 18px 行高：行盒 = 18 + padding 5×2 + 描边 1×2 = 30，加行间距 12
-       正好等于 APPEAR_ROW_HEIGHT 42（契约见 TSX 常量注释） */
+    /* 钉死 18px 行高：行盒 = 18 + padding 5×2 + 描边 1×2 = 30。行间距不写在这里，
+       由 itemContent 的内联 spacer 承担（`APPEAR_ROW_GAP`，见 TSX 常量注释） */
     line-height: 18px;
   }
 
