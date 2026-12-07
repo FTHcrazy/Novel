@@ -38,6 +38,7 @@ vi.mock("../../NovelPage/services/outline-service", () => ({
   removeOutlineCast: vi.fn(async () => true),
   renameOutlineProject: vi.fn(async () => true),
   saveOutlineEra: vi.fn(async () => true),
+  saveOutlineEras: vi.fn(async () => true),
   saveOutlineEntity: vi.fn(async () => true),
   saveOutlineEvent: vi.fn(async () => true),
   saveOutlineLane: vi.fn(async () => true),
@@ -53,6 +54,7 @@ import {
   fetchOutlineBundle,
   fetchOutlineProjects,
   saveOutlineEra,
+  saveOutlineEras,
   syncOutlineWorkCharacters,
 } from "../../NovelPage/services/outline-service";
 import {
@@ -547,5 +549,65 @@ describe("pushUndo：快照共享引用（不做 JSON 深拷贝）", () => {
 
     useOutlineStore.getState().undo();
     expect(useOutlineStore.getState().events[0].title).toBe("e1");
+  });
+});
+
+describe("deleteLane：收缩的时间段一次批量落库（评审 P2-14）", () => {
+  beforeEach(() => {
+    vi.mocked(saveOutlineEra).mockClear();
+    vi.mocked(saveOutlineEras).mockClear();
+  });
+
+  it("删掉一条线 → 只发一次 erasSave，不再逐条 eraSave", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [
+        { id: "l1", name: "主线", note: "", sort: 0 },
+        { id: "l2", name: "副线", note: "", sort: 1 },
+      ],
+      events: [
+        event("e1", "l1", 0),
+        event("e2", "l1", 1),
+        event("e3", "l2", 5),
+      ],
+      eras: [era("er1", 0, 5)],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+
+    await useOutlineStore.getState().deleteLane("l1");
+
+    // 内存先收包：成员只剩 e3（槽 5）→ 区间收缩到 5..5
+    expect(useOutlineStore.getState().eras[0]).toMatchObject({
+      fromSlot: 5,
+      toSlot: 5,
+    });
+    // 一次批量、零次逐条：50 个时间段也不该变成 50 次往返
+    expect(saveOutlineEra).not.toHaveBeenCalled();
+    expect(saveOutlineEras).toHaveBeenCalledTimes(1);
+    expect(saveOutlineEras).toHaveBeenCalledWith("p1", [
+      expect.objectContaining({ id: "er1", fromSlot: 5, toSlot: 5 }),
+    ]);
+  });
+
+  it("区间没变化时不发多余的批量写", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [
+        { id: "l1", name: "主线", note: "", sort: 0 },
+        { id: "l2", name: "副线", note: "", sort: 1 },
+      ],
+      events: [event("e1", "l1", 0), event("e3", "l2", 5)],
+      // 只包 l2 成员：删 l1 不会改变它的区间
+      eras: [era("er1", 5, 5)],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+
+    await useOutlineStore.getState().deleteLane("l1");
+
+    expect(saveOutlineEras).not.toHaveBeenCalled();
   });
 });

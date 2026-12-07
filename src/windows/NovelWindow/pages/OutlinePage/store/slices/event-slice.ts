@@ -16,6 +16,7 @@ import {
   deleteOutlineEvent,
   deleteOutlineLane,
   saveOutlineEra,
+  saveOutlineEras,
   saveOutlineEvent,
   saveOutlineLane,
 } from "../../../NovelPage/services/outline-service";
@@ -101,15 +102,18 @@ export const createEventSlice: OutlineSlice<EventSlice> = (set, get) => ({
     await commit(deleteOutlineLane(laneId));
     const projectId = state.project?.id;
     if (projectId) {
-      for (const era of eras) {
+      // 收缩过的时间段一次批量写：逐个 save 是 N 次 IPC + N 次 fsync
+      // （删一条线可能牵动几十个 era，评审 P2-14）
+      const changed = eras.filter((era) => {
+        if (era.id === PLACEHOLDER_ERA_ID) return false;
         const before = state.eras.find((item) => item.id === era.id);
-        if (
-          before &&
-          era.id !== PLACEHOLDER_ERA_ID &&
+        return (
+          before !== undefined &&
           (before.fromSlot !== era.fromSlot || before.toSlot !== era.toSlot)
-        ) {
-          await commit(saveOutlineEra({ ...era, projectId }));
-        }
+        );
+      });
+      if (changed.length > 0) {
+        await commit(saveOutlineEras(projectId, changed));
       }
     }
     void fb().message.success(

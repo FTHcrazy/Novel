@@ -10,6 +10,7 @@ import type { OutlineCastDTO, OutlineEntityDTO } from "@/shared/types/electron";
 import { freeLinkPath, type Box } from "@/shared/novel/outline";
 import { ENTITY_TYPE_COLOR } from "../EventCard/constants";
 import { useOutlineStore } from "../../store/useOutlineStore";
+import { usePointerSession } from "./use-pointer-session";
 
 /** 浮卡层：cardX/cardY 有值即画浮卡 + 实线牵回宿主事件（设计稿 v9.4） */
 export default function FloatLayer({
@@ -50,6 +51,8 @@ export default function FloatLayer({
     {},
   );
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  /** 拖拽监听由会话托管：组件卸载（切方向 / 关窗口）时必回收（评审 P2-17） */
+  const beginPointer = usePointerSession();
 
   useLayoutEffect(() => {
     const measure = (): void => {
@@ -101,13 +104,7 @@ export default function FloatLayer({
     let last = { x: baseX, y: baseY };
     /** 指针下方的事件卡（浮卡自身 pointer-events:none，不会挡住命中） */
     let dropOn: string | null = null;
-    const cleanup = (): void => {
-      window.removeEventListener("pointermove", onMoveEvt);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-    };
     const finish = (commit: boolean): void => {
-      cleanup();
       setPreview(null);
       setDraggingKey(null);
       onDropTarget(cast.eventId, cast.entityId, null);
@@ -118,8 +115,9 @@ export default function FloatLayer({
       }
       onMove(cast.eventId, cast.entityId, last.x, last.y);
     };
-    const onMoveEvt = (move: PointerEvent): void => {
+    const onMoveEvt = (move: PointerEvent, end: () => void): void => {
       if (move.buttons === 0) {
+        end();
         finish(false);
         return;
       }
@@ -143,9 +141,7 @@ export default function FloatLayer({
     };
     const onUp = (): void => finish(true);
     const onCancel = (): void => finish(false);
-    window.addEventListener("pointermove", onMoveEvt);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
+    beginPointer({ onMove: onMoveEvt, onUp, onCancel });
   };
   const allBoxes = [...boxes.values()];
   return (

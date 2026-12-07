@@ -8,7 +8,7 @@
 import type { ZoneInput, EraInput } from "./outline-handlers-shared";
 import { clampText, clampInt, normalizeZoneShape, clampMemberIds, getProjectRow } from "./outline-handlers-shared";
 import { ipcMain } from "electron";
-import { novelGet as dbGet, novelRun as dbRun } from "../../novel/novel-db";
+import { novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb } from "../../novel/novel-db";
 
 export function registerOutlineWorldHandlers(): void {
   ipcMain.handle("novel-outline-zone-save", (_event, zone: ZoneInput) => {
@@ -77,18 +77,24 @@ export function registerOutlineWorldHandlers(): void {
     return dbRun("DELETE FROM novel_outline_zones WHERE id = ?", [zoneId]).changes > 0;
   });
 
-  ipcMain.handle("novel-outline-era-save", (_event, era: EraInput) => {
+  /**
+   * 写一条时间段（存在则更新、不存在则插入）。
+   *
+   * 抽成函数是为了给下面的批量通道复用：删泳道后 era 区间要按剩余成员收缩，
+   * 一条线可能同时改动几十个时间段 —— 逐个 `eraSave` 就是几十次 IPC + 几十次
+   * fsync（评审 P2-14）。单条与批量必须走同一份写入逻辑，否则两边口径会漂。
+   */
+  const applyEra = (era: EraInput & { projectId?: string }, now: number): boolean => {
     if (!era?.id) return false;
     if (era.toSlot < era.fromSlot) return false;
+    const from = clampInt(era.fromSlot, 0);
+    const to = clampInt(era.toSlot, 0);
     const existing = dbGet(
       `SELECT e.id FROM novel_outline_eras e
         JOIN novel_outline_projects p ON p.id = e.project_id
         WHERE e.id = ? AND p.deleted_at IS NULL`,
       [era.id],
     );
-    const now = Date.now();
-    const from = clampInt(era.fromSlot, 0);
-    const to = clampInt(era.toSlot, 0);
     if (existing) {
       dbRun(
         `UPDATE novel_outline_eras
@@ -107,7 +113,7 @@ export function registerOutlineWorldHandlers(): void {
       );
       return true;
     }
-    const projectId = (era as EraInput & { projectId?: string }).projectId ?? "";
+    const projectId = era.projectId ?? "";
     if (!getProjectRow(projectId)) return false;
     dbRun(
       `INSERT INTO novel_outline_eras
@@ -127,6 +133,24 @@ export function registerOutlineWorldHandlers(): void {
       ],
     );
     return true;
+  };
+
+  ipcMain.handle("novel-outline-era-save", (_event, era: EraInput) =>
+    applyEra(era, Date.now()),
+  );
+
+  /** 批量写时间段：单事务内逐条 upsert，任一条失败整体回滚（删泳道收缩用） */
+  ipcMain.handle("novel-outline-eras-save", (_event, eras: EraInput[]) => {
+    if (!Array.isArray(eras) || eras.length === 0) return false;
+    const db = getDb();
+    const now = Date.now();
+    const apply = db.transaction((): boolean => {
+      for (const era of eras) {
+        if (!applyEra(era, now)) return false;
+      }
+      return true;
+    });
+    return apply();
   });
 
   ipcMain.handle("novel-outline-era-delete", (_event, eraId: string) => {

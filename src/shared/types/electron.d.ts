@@ -1509,6 +1509,8 @@ export interface ElectronAPI {
     zoneDelete: (zoneId: string) => Promise<boolean>
     eraSave: (era: { id: string; projectId?: string; name?: string; note?: string; colorSlot?: string; fromSlot: number; toSlot: number; sort?: number }) => Promise<boolean>
     eraDelete: (eraId: string) => Promise<boolean>
+    /** 批量写时间段（删泳道后收缩区间）：单事务，一次往返 */
+    erasSave: (eras: Array<{ id: string; projectId?: string; name?: string; note?: string; colorSlot?: string; fromSlot: number; toSlot: number; sort?: number }>) => Promise<boolean>
     /** 「由此大纲创建作品」：单事务建书 + 绑定；失败（UNIQUE 冲突）返回 null */
     bindWork: (projectId: string, name: string, genre: string | null) => Promise<string | null>
     /** 作品先行：还没绑定任何大纲的作品（绑定已有作品的候选列表） */

@@ -13,6 +13,7 @@ import type { OutlineCastDTO, OutlineEntityDTO } from "@/shared/types/electron";
 import { useOutlineStore } from "../../store/useOutlineStore";
 import { ENTITY_TYPE_COLOR } from "../EventCard/constants";
 import { V_SLOTS_TOP } from "./axis-geometry";
+import { usePointerSession } from "./use-pointer-session";
 import type { EraEdge, EraPreview } from "./EraLayer";
 
 export interface CastDragSession {
@@ -171,6 +172,8 @@ export function useCastDragGesture(options: {
     setCastGhost,
   } = options;
 
+  const beginPointer = usePointerSession();
+
   return useCallback(
     (cast: OutlineCastDTO, e: ReactPointerEvent): void => {
       if (e.button !== 0) return;
@@ -183,20 +186,15 @@ export function useCastDragGesture(options: {
       const startX = e.clientX;
       const startY = e.clientY;
       let started = false;
-      const cleanup = (): void => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-      };
       /** 指针下方的事件卡（含源卡：拖回源卡＝放回原位，不做任何改动） */
       const targetUnder = (x: number, y: number): string | null => {
         const el = document.elementFromPoint(x, y) as HTMLElement | null;
         const card = el?.closest("[data-event-id]") as HTMLElement | null;
         return card?.dataset.eventId ?? null;
       };
-      const onMove = (move: PointerEvent): void => {
+      const onMove = (move: PointerEvent, end: () => void): void => {
         if (move.buttons === 0) {
-          cleanup();
+          end();
           setCastDrag(null);
           setCastGhost(null);
           return;
@@ -236,7 +234,6 @@ export function useCastDragGesture(options: {
         );
       };
       const onUp = (up: PointerEvent): void => {
-        cleanup();
         setCastDrag(null);
         setCastGhost(null);
         if (!started) return; // 只是点了一下：交给 onClick 做汇总
@@ -255,15 +252,12 @@ export function useCastDragGesture(options: {
         void setCastPosition(cast.eventId, cast.entityId, x, y);
       };
       const onCancel = (): void => {
-        cleanup();
         setCastDrag(null);
         setCastGhost(null);
       };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onCancel);
+      beginPointer({ onMove, onUp, onCancel });
     },
-    [entities, zoom, canvasRef, castGhostRef, setCastDrag, setCastGhost],
+    [entities, zoom, canvasRef, castGhostRef, setCastDrag, setCastGhost, beginPointer],
   );
 }
 
@@ -317,6 +311,7 @@ export function useEraResize(options: {
   e: ReactPointerEvent,
 ) => void {
   const { zoom, rowPitch, previewRef, setPreview, onCommit } = options;
+  const beginPointer = usePointerSession();
 
   return useCallback(
     (
@@ -350,8 +345,6 @@ export function useEraResize(options: {
         setPreview(next);
       };
       const onUp = (): void => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
         const preview = previewRef.current;
         previewRef.current = null;
         setPreview(null);
@@ -359,9 +352,8 @@ export function useEraResize(options: {
         if (!moved || !preview || preview.id !== era.id) return;
         onCommit(era.id, preview.from, preview.to);
       };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
+      beginPointer({ onMove, onUp });
     },
-    [zoom, rowPitch, previewRef, setPreview, onCommit],
+    [zoom, rowPitch, previewRef, setPreview, onCommit, beginPointer],
   );
 }

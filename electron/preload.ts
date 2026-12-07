@@ -591,6 +591,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       trackedInvoke('novel-outline-era-save', era) as Promise<boolean>,
     eraDelete: (eraId: string) =>
       trackedInvoke('novel-outline-era-delete', eraId) as Promise<boolean>,
+    /** 批量写时间段（删泳道后收缩区间）：单事务，一次往返 */
+    erasSave: (eras: Array<{ id: string; projectId?: string; name?: string; note?: string; colorSlot?: string; fromSlot: number; toSlot: number; sort?: number }>) =>
+      trackedInvoke('novel-outline-eras-save', eras) as Promise<boolean>,
     /** 「由此大纲创建作品」：单事务建书 + 绑定；返回新作品 id，失败（UNIQUE 冲突）返回 null */
     bindWork: (projectId: string, name: string, genre: string | null) =>
       trackedInvoke('novel-outline-bind-work', projectId, name, genre) as Promise<string | null>,

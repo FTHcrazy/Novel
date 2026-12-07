@@ -173,6 +173,14 @@ export async function saveOutlineEra(era: OutlineEraDTO & { projectId: string })
   return api().eraSave(era);
 }
 
+/** 批量保存时间段（删泳道后收缩区间）：一次 IPC、单事务 */
+export async function saveOutlineEras(
+  projectId: string,
+  eras: OutlineEraDTO[],
+): Promise<boolean> {
+  return api().erasSave(eras.map((era) => ({ ...era, projectId })));
+}
+
 export async function deleteOutlineEra(eraId: string): Promise<boolean> {
   return api().eraDelete(eraId);
 }
