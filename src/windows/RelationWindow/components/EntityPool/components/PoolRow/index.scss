@@ -8,6 +8,18 @@
   align-items: center;
   gap: 2px;
   border-radius: 7px;
+  // 视口外的行跳过渲染（P1-10 的「免费那半」）：800 要素 6400 节点时，
+  // 首帧布局实测 45ms → 5ms（Electron 真 Chromium / CDP）。虚拟化的收益里
+  // 「浏览器侧 layout+paint」这一块，一行 CSS 就能拿到，且 DOM 语义全不变 ——
+  // 键盘 ↑↓ 的 querySelectorAll 仍找得到（浏览器在 focus 时自动唤醒该行）、
+  // 拖拽源不会被回收、折叠组仍是 grid 0fr→1fr 的真实动画。
+  // 想拿到 React 侧那 150–250ms/次 的重渲开销，才需要真虚拟化（另立项）。
+  content-visibility: auto;
+  // 占位值必须等于行真高（`.rel-pool__item.ant-btn` 的 32px）：跳过的行按它占位，
+  // 一旦和真高不一致，滚动条范围与滚动落点会漂。守卫
+  // `offscreen-skip-guard.test.ts` 把两者钉在一起。`auto` 是对已渲染过的行
+  // 记住实测高度，行高将来若随字号变化也不会失准。
+  contain-intrinsic-size: auto 32px;
   transition:
     background-color var(--app-t-normal) var(--app-ease-standard),
     box-shadow var(--app-t-normal) var(--app-ease-standard);
