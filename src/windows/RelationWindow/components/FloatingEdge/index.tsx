@@ -74,9 +74,13 @@ function FloatingEdgeInner({
 
   // 扇形错位锚点：同一节点的多条边由上层按方向角排序分配 shift（-0.35~0.35），
   // 没分配到时为 0 = 原始「边中点」行为。枢纽节点由此不再挤成一束缠绕线。
-  const edgeData = data as { sourceShift?: unknown; targetShift?: unknown } | undefined;
+  const edgeData = data as
+    | { sourceShift?: unknown; targetShift?: unknown; labelT?: unknown }
+    | undefined;
   const sourceShift = typeof edgeData?.sourceShift === "number" ? edgeData.sourceShift : 0;
   const targetShift = typeof edgeData?.targetShift === "number" ? edgeData.targetShift : 0;
+  /** 关系名在曲线上的位置（0.5 = 中点）：同一枢纽的多条边由上层错开 */
+  const labelT = typeof edgeData?.labelT === "number" ? edgeData.labelT : 0.5;
 
   /**
    * 路径计算整体 memo（审阅 P1-14）。
@@ -123,7 +127,11 @@ function FloatingEdgeInner({
       source,
       target,
     );
-    return buildFloatingEdgePath(params, obstacles.length > 0 ? obstacles : NO_OBSTACLES);
+    return buildFloatingEdgePath(
+      params,
+      obstacles.length > 0 ? obstacles : NO_OBSTACLES,
+      labelT,
+    );
   }, [
     measured,
     sx,
@@ -136,6 +144,7 @@ function FloatingEdgeInner({
     th,
     sourceShift,
     targetShift,
+    labelT,
     sourceX,
     sourceY,
     targetX,

@@ -76,7 +76,7 @@ describe("checkDraft：四类阻断", () => {
     expect(check.canSubmit).toBe(true);
     expect(check.merge).toBe(true);
     expect(check.issues.some((issue) => issue.code === "duplicate" && !issue.fatal)).toBe(true);
-    expect(check.verdict).toBe("已存在同关系（合并为「同门 +1」）");
+    expect(check.verdict).toBe("已存在同关系「同门」，提交后并入那条边");
   });
 
   it("关系名比较忽略大小写，但不忽略中文标点", () => {
@@ -98,12 +98,14 @@ describe("checkDraft：二次确认第 4 项", () => {
     expect(check.canSubmit).toBe(true);
   });
 
-  it("已有 2 条同关系名时标签按「+2」推算", () => {
+  it("已有 2 条同关系名时仍提示并入，不再抛「+2」标签", () => {
     const check = checkDraft(
       { source, target, relation: "同门" },
       { existingRelations: ["同门", "同门"] },
     );
-    expect(check.mergeLabel).toBe("同门 +2");
+    expect(check.merge).toBe(true);
+    expect(check.verdict).toBe("已存在同关系「同门」，提交后并入那条边");
+    expect(check.verdict).not.toContain("+");
   });
 });
 

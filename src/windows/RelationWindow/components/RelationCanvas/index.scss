@@ -131,9 +131,15 @@
      整排按钮就像抖了一下（实机反馈）。要强调 hover 有底色已经够了。 */
   --ant-button-default-hover-border-color: var(--app-border);
   --ant-button-default-hover-color: var(--app-text);
-  /* antd 6 的 hover 分支走 --ant-btn-border-color-hover；两套变量都钉住，
-     避免版本内两套 token 只有一套被覆盖时又出现描边跳变 */
+  /* antd 6 的 hover 分支重设 **整条 border 简写**：
+     `border: var(--ant-btn-border-width) solid var(--ant-btn-border-color-hover)`。
+     而 `ant-button-reset` 把 `--ant-line-width` 归零（= border-width 的来源），
+     所以 hover 时描边宽度从 1px 变 0 —— 按钮两侧各缩 1px，整排「抖一下」
+     （实机反馈「hover 时 border 消失」）。这里把宽度还原成 1px，颜色也钉成
+     常态同色：hover 只换底色与文字色，几何一动不动。 */
+  --ant-line-width: 1px;
   --ant-btn-border-color-hover: var(--app-border);
+  --ant-btn-border-color-active: var(--app-border);
 }
 
 .rel-canvas__fit.ant-btn {

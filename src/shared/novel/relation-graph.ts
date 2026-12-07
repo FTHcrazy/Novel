@@ -9,7 +9,7 @@
  * ① 顶点归属反推 —— `novel_links` 没有 work_id，只有**两端 id 都落在本书要素集内**
  *    才算本书的边；否则按「跨作品 / 悬空」丢弃并计数。
  * ② 端点半解析 —— `to_type='level'`（当前境界绑定）不画边，降级为角色节点的副标题。
- * ③ 无自环、无重复边；同一对要素间的多条关系合并成一条边，标签「首条 + N」。
+ * ③ 无自环、无重复边；同一对要素间的多条关系合并成一条边，标签只写首条关系名。
  */
 import type { NovelEntity, NovelLink } from "./entity-model";
 import type { SettingCategory } from "./setting-types";
@@ -113,11 +113,13 @@ export interface BuildRelationGraphInput {
   members?: readonly string[] | null;
 }
 
-/** 合并标签：首条 + N（**不是** ` · ` 拼接，见产 §4.3 收口） */
-export function formatEdgeLabel(relation: string, extraCount: number): string {
-  if (extraCount <= 0) return relation;
-  return `${relation} +${extraCount}`;
-}
+/**
+ * 图上展示的关系名：**只取首条**，不拼「+N」。
+ *
+ * 同一对要素的两条平行关系（「所属」+「所属」）合并成一条边时，画布上只写一个
+ * 关系名 —— 用户看到的是「这两个人/地之间是什么关系」，不是「有几条」。条数
+ * 仍然完整保留在 `relations` / `extraCount` 里，点开边详情卡逐条可读、可改、可删。
+ */
 
 /** 无向配对键：同一对要素的正反向关系合并为一条边 */
 function pairKey(a: string, b: string): string {
@@ -199,7 +201,7 @@ export function buildRelationGraph(input: BuildRelationGraphInput): RelationGrap
     usable.push({ link, source: link.fromId, target: link.toId });
   }
 
-  // ── ③ 平行关系合并：同一对要素一条边，标签「首条 + N」 ──
+  // ── ③ 平行关系合并：同一对要素一条边，标签只写首条关系名 ──
   const edgeByPair = new Map<string, RelationGraphEdge>();
   const degree = new Map<string, number>();
   const relationCount = new Map<string, number>();
@@ -215,7 +217,7 @@ export function buildRelationGraph(input: BuildRelationGraphInput): RelationGrap
       existing.linkIds.push(item.link.id);
       existing.notes.push(item.link.note);
       existing.extraCount = existing.relations.length - 1;
-      existing.label = formatEdgeLabel(existing.relation, existing.extraCount);
+      // label 保持首条不变：图上不显示「+N」（见文件头 ③ 的说明）
       continue;
     }
     edgeByPair.set(key, {

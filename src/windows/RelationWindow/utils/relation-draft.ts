@@ -9,7 +9,6 @@
  * 组装，真正落库走 `novel-graph-commit` 单事务。
  */
 import { createNovelId } from "@/shared/services/novel-shared";
-import { formatEdgeLabel } from "@/shared/novel/relation-graph";
 import type { EntityType, NovelLink } from "@/shared/novel/entity-model";
 
 /** 连线两端（画布节点 + 它所属的作品 + 类型显示名） */
@@ -50,8 +49,6 @@ export interface DraftCheck {
   canSubmit: boolean;
   /** 同关系名已存在 → 以「合并」语义提交 */
   merge: boolean;
-  /** 合并后这条平行关系会显示成什么（「X +1」） */
-  mergeLabel: string;
   /** 二次确认第 4 项：重复判定结果 */
   verdict: string;
 }
@@ -126,16 +123,13 @@ export function checkDraft(
     });
   }
 
-  // 合并后这条平行关系会变成第 (已有条数) 条附加关系 → 标签 +N
-  const mergeLabel = formatEdgeLabel(relation, existing.length);
-
   return {
     relation,
     issues,
     canSubmit: !issues.some((issue) => issue.fatal),
     merge,
-    mergeLabel,
-    verdict: merge ? `已存在同关系（合并为「${mergeLabel}」）` : "将新建",
+    // 图上只写关系名（不显示 +N），所以合并提示也按关系名说，不与画面对不上
+    verdict: merge ? `已存在同关系「${relation}」，提交后并入那条边` : "将新建",
   };
 }
 

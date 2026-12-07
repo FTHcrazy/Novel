@@ -137,6 +137,35 @@ describe("buildFloatingEdgePath：沿卡片外法线出线，短线不兜圈", (
     expect(labelY).toBe(20);
   });
 
+  it("labelT 把标注沿曲线挪动：0.34 更靠源头、0.66 更靠目标", () => {
+    const params = getFloatingEdgeParams(
+      { x: 0, y: 0, width: 100, height: 40 },
+      { x: 300, y: 0, width: 100, height: 40 },
+    );
+    const early = buildFloatingEdgePath(params, [], 0.34);
+    const late = buildFloatingEdgePath(params, [], 0.66);
+    // 出点 100、入点 300：落在中点两侧，且各自都还在两点之间
+    expect(early.labelX).toBeGreaterThan(100);
+    expect(early.labelX).toBeLessThan(200);
+    expect(late.labelX).toBeGreaterThan(200);
+    expect(late.labelX).toBeLessThan(300);
+    // 路径本身不受标注位置影响
+    expect(early.path).toBe(late.path);
+  });
+
+  it("labelT 越界时钳制在 0.2~0.8，标注不会被推进卡片轮廓", () => {
+    const params = getFloatingEdgeParams(
+      { x: 0, y: 0, width: 100, height: 40 },
+      { x: 300, y: 0, width: 100, height: 40 },
+    );
+    expect(buildFloatingEdgePath(params, [], 0).labelX).toBe(
+      buildFloatingEdgePath(params, [], 0.2).labelX,
+    );
+    expect(buildFloatingEdgePath(params, [], 1).labelX).toBe(
+      buildFloatingEdgePath(params, [], 0.8).labelX,
+    );
+  });
+
   it("短边控制柄有下限但远小于距离，不会弓成回环", () => {
     const params = getFloatingEdgeParams(
       { x: 0, y: 0, width: 100, height: 40 },

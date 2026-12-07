@@ -293,6 +293,8 @@ function CanvasInner({
             // 扇形锚点：枢纽节点的多条边沿边框错开出线点（见 computeEdgeAnchorShifts）
             sourceShift: anchorShifts.get(edge.id)?.sourceShift ?? 0,
             targetShift: anchorShifts.get(edge.id)?.targetShift ?? 0,
+            // 关系名的落点也由同一份角度序错开：同一枢纽的标签不再压在一起
+            labelT: anchorShifts.get(edge.id)?.labelT ?? 0.5,
           },
         };
       }),

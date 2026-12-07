@@ -48,6 +48,12 @@
   border: 1px solid transparent;
   color: var(--app-text);
   font-size: 12px;
+  // 清零 mixin 把 --ant-line-width 归零（= antd 的 border-width 来源），而 hover
+  // 分支会重设整条 border 简写：不还原的话 1px transparent 在 hover 时变 0，
+  // 行内文字横移 1px（就是「hover 抖动」）。宽度还原、颜色仍透明，几何不动。
+  --ant-line-width: 1px;
+  --ant-btn-border-color-hover: transparent;
+  --ant-btn-border-color-active: transparent;
   // hover / active 背景交给行盒（.rel-pool__row:hover）统一绘制，按钮自身保持透明，
   // 否则名称区与行尾图标区会出现深浅不一致的拼接缝（图标悬浮在背景外）。
   // 注：antd 6 已弃用 --ant-button-text-* 系列 token，text 按钮状态色走 --ant-btn-*。

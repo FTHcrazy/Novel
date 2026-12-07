@@ -9,6 +9,10 @@
  *
  * 只用布局坐标算排序（不追踪拖拽后的实时角度）：shift 只负责「错开」，
  * 拖动后顺序略旧不影响避缠效果，memo 也不会随拖拽每帧重算。
+ *
+ * 同一份角度序还顺带决定关系名的落点（`labelT`）：标注默认在曲线中点，而同一
+ * 枢纽扇出的多条弧在中段会挤到同一片区域，标签互相压住。按出边角度序把落点
+ * 沿曲线前后错开，标签就跟着弧线分开。
  */
 import type { LayoutPoint } from "../../utils/graph-layout";
 
@@ -16,6 +20,15 @@ import type { LayoutPoint } from "../../utils/graph-layout";
 export interface EdgeAnchorShift {
   sourceShift: number;
   targetShift: number;
+  /**
+   * 关系名落在曲线上的位置（0~1，0.5 = 中点）。
+   *
+   * 同一节点扇出的多条边，各自曲线的中点常常挨在同一片区域 —— 两段弧从同一点
+   * 出发、绕过不同的目标，走到一半时都回到「两列之间」的同一带，于是关系名互相
+   * 压住（实机截图：藏书阁的「收藏」与「运行」叠在一起）。按各边在该节点上的
+   * 角度序，把标注位置沿曲线前后错开（0.34~0.66），同一枢纽的标签就自然拉开。
+   */
+  labelT: number;
 }
 
 interface GraphEdgeTuple {
@@ -50,6 +63,19 @@ export function computeEdgeAnchorShifts(
     });
   }
 
+  // nodeId → 该节点的**出边**方位角（只用于分配标注位置，与锚点分配分开统计：
+  // 混入入边会让一条独生子的出边也被算成「多条」，标注位置无端偏出中点）
+  const outByNode = new Map<string, Array<{ edgeId: string; angle: number }>>();
+  for (const edge of edges) {
+    const sp = positions.get(edge.source) ?? { x: 0, y: 0 };
+    const tp = positions.get(edge.target) ?? { x: 0, y: 0 };
+    if (!outByNode.has(edge.source)) outByNode.set(edge.source, []);
+    outByNode.get(edge.source)!.push({
+      edgeId: edge.id,
+      angle: Math.atan2(tp.y - sp.y, tp.x - sp.x),
+    });
+  }
+
   const rankShift = new Map<string, number>();
   for (const entries of byNode.values()) {
     entries.sort((a, b) => a.angle - b.angle);
@@ -61,11 +87,23 @@ export function computeEdgeAnchorShifts(
     }
   }
 
+  const rankLabelT = new Map<string, number>();
+  for (const entries of outByNode.values()) {
+    entries.sort((a, b) => a.angle - b.angle);
+    const count = entries.length;
+    for (let index = 0; index < count; index += 1) {
+      // 0.34~0.66 之间按角度序前后错开：中点撞车时，一个偏源头、一个偏目标
+      const labelT = count === 1 ? 0.5 : 0.34 + (index / (count - 1)) * 0.32;
+      rankLabelT.set(entries[index].edgeId, labelT);
+    }
+  }
+
   const shifts = new Map<string, EdgeAnchorShift>();
   for (const edge of edges) {
     shifts.set(edge.id, {
       sourceShift: rankShift.get(`${edge.id}#source`) ?? 0,
       targetShift: rankShift.get(`${edge.id}#target`) ?? 0,
+      labelT: rankLabelT.get(edge.id) ?? 0.5,
     });
   }
   return shifts;

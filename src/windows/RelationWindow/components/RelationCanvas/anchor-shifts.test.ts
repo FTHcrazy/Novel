@@ -17,7 +17,7 @@ describe("computeEdgeAnchorShifts", () => {
       [{ id: "e1", source: "a", target: "b" }],
       positions,
     );
-    expect(shifts.get("e1")).toEqual({ sourceShift: 0, targetShift: 0 });
+    expect(shifts.get("e1")).toEqual({ sourceShift: 0, targetShift: 0, labelT: 0.5 });
   });
 
   it("同一节点上的多条边 shift 互不相同（扇形错开）", () => {
@@ -65,6 +65,46 @@ describe("computeEdgeAnchorShifts", () => {
       [{ id: "e1", source: "ghost-a", target: "ghost-b" }],
       new Map(),
     );
-    expect(shifts.get("e1")).toEqual({ sourceShift: 0, targetShift: 0 });
+    expect(shifts.get("e1")).toEqual({ sourceShift: 0, targetShift: 0, labelT: 0.5 });
+  });
+
+  it("同一节点扇出多条边：标注位置按角度序前后错开，不再全挤在中点", () => {
+    const positions = new Map([
+      ["hub", { x: 0, y: 0 }],
+      ["up", { x: 300, y: -60 }],
+      ["down", { x: 300, y: 80 }],
+    ]);
+    const edges = [
+      { id: "e-up", source: "hub", target: "up" },
+      { id: "e-down", source: "hub", target: "down" },
+    ];
+    const shifts = computeEdgeAnchorShifts(edges, positions);
+    const up = shifts.get("e-up")!.labelT;
+    const down = shifts.get("e-down")!.labelT;
+    // 角度序：上(-0.2rad) < 下(0.26rad) → 先偏源头、后偏目标
+    expect(up).toBeCloseTo(0.34, 5);
+    expect(down).toBeCloseTo(0.66, 5);
+    // 都留在曲线中段，不会被挪进卡片轮廓里
+    for (const t of [up, down]) {
+      expect(t).toBeGreaterThan(0.2);
+      expect(t).toBeLessThan(0.8);
+    }
+  });
+
+  it("只有入边的节点不改标注位置：独生子出边仍在中点", () => {
+    const positions = new Map([
+      ["a", { x: 0, y: 0 }],
+      ["b", { x: 100, y: 0 }],
+      ["c", { x: 100, y: 100 }],
+    ]);
+    // a→b 是唯一出边；c→b 只是入边，不该把 a→b 的 labelT 推出中点
+    const shifts = computeEdgeAnchorShifts(
+      [
+        { id: "e1", source: "a", target: "b" },
+        { id: "e2", source: "c", target: "b" },
+      ],
+      positions,
+    );
+    expect(shifts.get("e1")!.labelT).toBe(0.5);
   });
 });

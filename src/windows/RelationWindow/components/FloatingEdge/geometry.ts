@@ -210,7 +210,8 @@ function curveCrossesRect(
  *
  * 这里控制柄长度 = clamp(两端直线距离 × 0.35, 24, 84)：短线几乎贴着直线走，
  * 长线也只留一段柔和弧；方向永远沿卡片外法线，线从卡片边缘垂直进出、不横穿
- * 卡片。关系名取贝塞尔 t=0.5 的点，正好落在弧线中段。
+ * 卡片。关系名默认取贝塞尔 t=0.5 的点，正好落在弧线中段；调用方可传 `labelT`
+ * 把标注沿曲线前后挪动（同一枢纽的多条边错开，避免标签相压）。
  *
  * `obstacles` 是两端之外的第三方卡片矩形。紧凑网格里枢纽的多个邻居排在同一行，
  * 父到远端邻居的边必然穿过中间的卡片（React Flow 边在节点下层 → 视觉上「卡片
@@ -220,6 +221,7 @@ function curveCrossesRect(
 export function buildFloatingEdgePath(
   params: FloatingEdgeParams,
   obstacles: readonly NodeRect[] = [],
+  labelT = 0.5,
 ): FloatingEdgePath {
   const { sx, sy, tx, ty, sourcePos, targetPos } = params;
   const distance = Math.hypot(tx - sx, ty - sy);
@@ -257,9 +259,12 @@ export function buildFloatingEdgePath(
     // 全被挡住时保留原路径：至少不比「不避障」更差，也不制造夸张的大回环
   }
 
-  // 三次贝塞尔 t=0.5：B(0.5) = (P0 + 3P1 + 3P2 + P3) / 8
-  const labelX = (sx + 3 * c1.x + 3 * c2.x + tx) / 8;
-  const labelY = (sy + 3 * c1.y + 3 * c2.y + ty) / 8;
+  // 标注落在曲线的 `labelT` 处（默认 0.5 = 中点）。同一枢纽的多条边由上层
+  // 错开这个位置，避免关系名在中段挤成一堆（见 anchor-shifts 的 labelT）。
+  const t = Math.min(0.8, Math.max(0.2, labelT));
+  const labelPoint = bezierAt(p0, c1, c2, p3, t);
+  const labelX = labelPoint.x;
+  const labelY = labelPoint.y;
 
   const round = (value: number): number => Math.round(value * 10) / 10;
   return {

@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { NovelEntity, NovelLink } from "./entity-model";
-import { buildRelationGraph, formatEdgeLabel } from "./relation-graph";
+import { buildRelationGraph } from "./relation-graph";
 import type { SettingCategory } from "./setting-types";
 
 const WORK = "w1";
@@ -205,7 +205,7 @@ describe("buildRelationGraph：脏数据处置", () => {
     expect(doc.diagnostics.dropped.duplicate).toBe(1);
   });
 
-  it("同一对要素的多条关系合并为一条边，标签「首条 + N」", () => {
+  it("同一对要素的多条关系合并为一条边，标签只写首条（不显示 +N）", () => {
     const doc = buildRelationGraph({
       workId: WORK,
       entities: base,
@@ -214,7 +214,8 @@ describe("buildRelationGraph：脏数据处置", () => {
     expect(doc.edges).toHaveLength(1);
     expect(doc.edges[0].relations).toEqual(["同门", "道侣", "宿敌"]);
     expect(doc.edges[0].extraCount).toBe(2);
-    expect(doc.edges[0].label).toBe("同门 +2");
+    // 画布只写一个关系名：条数留给边详情卡逐条摊开
+    expect(doc.edges[0].label).toBe("同门");
   });
 
   it("合并边保留每条关系的行 id 与备注（S3 写操作要落到具体那一行）", () => {
@@ -235,10 +236,20 @@ describe("buildRelationGraph：脏数据处置", () => {
     expect(edge.note).toBeUndefined();
   });
 
-  it("formatEdgeLabel：无平行关系时不带后缀，且绝不是 ` · ` 拼接", () => {
-    expect(formatEdgeLabel("同门", 0)).toBe("同门");
-    expect(formatEdgeLabel("同门", 1)).toBe("同门 +1");
-    expect(formatEdgeLabel("同门", 1)).not.toContain("·");
+  it("单条关系与合并边的标签都是纯关系名，绝不出现 ` · ` 或 ` +N`", () => {
+    const single = buildRelationGraph({
+      workId: WORK,
+      entities: base,
+      links: [link("l1", "a", "b", "同门")],
+    });
+    expect(single.edges[0].label).toBe("同门");
+    const merged = buildRelationGraph({
+      workId: WORK,
+      entities: base,
+      links: [link("l1", "a", "b", "同门"), link("l2", "a", "b", "道侣")],
+    });
+    expect(merged.edges[0].label).not.toContain("·");
+    expect(merged.edges[0].label).not.toContain("+");
   });
 });
 

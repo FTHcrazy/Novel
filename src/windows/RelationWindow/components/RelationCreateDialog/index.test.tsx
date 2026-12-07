@@ -96,12 +96,12 @@ describe("校验", () => {
     expect(props.onSubmit).toHaveBeenCalledWith("师徒", false);
   });
 
-  it("同关系名已存在：红字提示 + 「合并为 X +1」，但仍可提交", async () => {
+  it("同关系名已存在：红字提示「并入那条边」，仍可提交", async () => {
     const props = renderDialog({ existingRelations: ["同门"] });
     fireEvent.change(relationInput(), { target: { value: "同门" } });
 
     expect(await screen.findByText(/这对要素已有「同门」关系/)).toBeTruthy();
-    expect(screen.getByText("已存在同关系（合并为「同门 +1」）")).toBeTruthy();
+    expect(screen.getByText("已存在同关系「同门」，提交后并入那条边")).toBeTruthy();
 
     const ok = (await screen.findByRole("button", { name: "创建关系" })) as HTMLButtonElement;
     expect(ok.disabled).toBe(false);
