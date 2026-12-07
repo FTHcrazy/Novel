@@ -8,7 +8,7 @@ import { memo, useMemo, type CSSProperties } from "react";
 import { PlusOutlined } from "@ant-design/icons";
 import type { OutlineCastDTO, OutlineEntityDTO, OutlineEventDTO } from "@/shared/types/electron";
 import { foldChips } from "@/shared/novel/outline";
-import CastPicker, { EntityAvatar } from "../CastPicker";
+import { EntityAvatar } from "../CastPicker";
 import "./index.scss";
 
 const CHIP_ROW_WIDTH = 158; // 卡内宽（208 - 2×12 内距 - 26 右缘加号位）
@@ -29,6 +29,11 @@ export interface CardActions {
   onCastPointerDown?: (id: string, entityId: string, e: React.PointerEvent) => void;
   /** 点 chip = 右栏角色汇总（FR-10） */
   onCastClick?: (id: string, entityId: string) => void;
+  /**
+   * 打开「加出场」浮层：只上报事件 id 与锚点，浮层由画布渲染**唯一一份**。
+   * 此前每张卡挂一个 antd Popover（500 卡 = 500 套状态机），评审 P0-1。
+   */
+  onOpenCastPicker?: (id: string, anchor: DOMRect) => void;
 }
 
 function EventCard({
@@ -206,28 +211,31 @@ function EventCard({
           );
         })}
         {fold.hiddenCount > 0 && <span className="ol-cast__more">+{fold.hiddenCount}</span>}
-        <CastPicker
-          entities={entities}
-          casts={casts}
-          onPick={(entityId) => actions.onAddCast(event.id, entityId)}
+        <span
+          className="ol-ev__cast-add"
+          role="button"
+          tabIndex={0}
+          aria-label="添加出场"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.onOpenCastPicker?.(
+              event.id,
+              e.currentTarget.getBoundingClientRect(),
+            );
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            e.stopPropagation();
+            actions.onOpenCastPicker?.(
+              event.id,
+              e.currentTarget.getBoundingClientRect(),
+            );
+          }}
         >
-          <span
-            className="ol-ev__cast-add"
-            role="button"
-            tabIndex={0}
-            aria-label="添加出场"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" && e.key !== " ") return;
-              e.preventDefault();
-              e.stopPropagation();
-              (e.currentTarget as HTMLElement).click();
-            }}
-          >
-            <PlusOutlined />
-          </span>
-        </CastPicker>
+          <PlusOutlined />
+        </span>
       </div>
     </div>
   );

@@ -61,6 +61,7 @@ import {
 } from "./axis-geometry";
 import { ContextMenu, ZoneStyleMenu, type MenuEntry } from "./axis-parts";
 import FloatLayer from "./FloatLayer";
+import CastPicker from "../CastPicker";
 import ZoneLayer, { type ZoneActions } from "./ZoneLayer";
 import { EraRail, EraStrip, type EraPreview } from "./EraLayer";
 import LaneHead from "./LaneHead";
@@ -173,6 +174,20 @@ export default function OutlineAxis() {
   /** hover 中的区域：成员卡统一打同色描边环（成员关系用「卡的反向反馈」表达，
       不再只靠框的精细几何） */
   const [hotZone, setHotZone] = useState<string | null>(null);
+  /** 「＋ 添加出场」浮层：整块画布只渲染一份，卡片只上报 id + 屏幕锚点 */
+  const [castPicker, setCastPicker] = useState<{
+    eventId: string;
+    anchor: { left: number; top: number };
+  } | null>(null);
+  const openCastPicker = useCallback(
+    (id: string, anchor: DOMRect): void =>
+      setCastPicker({
+        eventId: id,
+        // 贴着「＋」右下角弹：bottomRight 让浮层向左展开，靠右缘的卡也不溢出
+        anchor: { left: anchor.right - 18, top: anchor.bottom - 2 },
+      }),
+    [],
+  );
   const leaveZone = useCallback((zoneId: string): void => {
     setHotZone((cur) => (cur === zoneId ? null : cur));
   }, []);
@@ -378,6 +393,7 @@ export default function OutlineAxis() {
       onAddCast: (id, entityId) => {
         void addCast(id, entityId);
       },
+      onOpenCastPicker: openCastPicker,
       onCastPointerDown: (id, entityId, e) => {
         const cast = castsByEvent
           .get(id)
@@ -398,6 +414,7 @@ export default function OutlineAxis() {
       addCast,
       beginCastDrag,
       castsByEvent,
+      openCastPicker,
     ],
   );
 
@@ -769,6 +786,25 @@ export default function OutlineAxis() {
             {floatLayer}
           </div>
         </div>
+      )}
+
+      {/* 加出场浮层：整块画布唯一一份（评审 P0-1）。
+          用 fixed 锚点 + 门户渲染：画布子树有 CSS zoom，只有视口坐标两边
+          才是同一套；卡片里的「＋」只上报 id 与自身 getBoundingClientRect。 */}
+      {castPicker && (
+        <CastPicker
+          entities={entities}
+          casts={castsByEvent.get(castPicker.eventId) ?? EMPTY_CASTS}
+          anchor={castPicker.anchor}
+          open
+          onOpenChange={(next) => {
+            if (!next) setCastPicker(null);
+          }}
+          onPick={(entityId) => {
+            void addCast(castPicker.eventId, entityId);
+            setCastPicker(null);
+          }}
+        />
       )}
 
       {/* 浮卡收纳汇总条：sticky 钉在滚动容器视口右下（绝对定位会随画布

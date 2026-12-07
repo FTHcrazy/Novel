@@ -36,6 +36,9 @@ export default function CastPicker({
   countOf,
   onPick,
   placement = "bottomRight",
+  anchor,
+  open: openProp,
+  onOpenChange,
   children,
 }: {
   entities: OutlineEntityDTO[];
@@ -45,9 +48,22 @@ export default function CastPicker({
   countOf?: (entityId: string) => number;
   onPick: (entityId: string) => void;
   placement?: "bottomRight" | "bottomLeft";
-  children: React.ReactNode;
+  /**
+   * 屏幕坐标锚点：给了它就不再复用 `children` 当触发器 —— 画布上的「＋」按钮
+   * 只上报位置，浮层由画布渲染唯一一份（评审 P0-1：此前每卡一套 Popover）。
+   */
+  anchor?: { left: number; top: number };
+  /** 受控开合（锚点模式下由父层持有）；不传则内部状态 */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children?: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = openProp ?? innerOpen;
+  const setOpen = (next: boolean): void => {
+    if (openProp === undefined) setInnerOpen(next);
+    onOpenChange?.(next);
+  };
   const [needle, setNeedle] = useState("");
 
   const had = useMemo(() => new Set(casts.map((cast) => cast.entityId)), [casts]);
@@ -111,7 +127,14 @@ export default function CastPicker({
         </div>
       }
     >
-      {children}
+      {anchor ? (
+        <span
+          className="ol-pop__anchor"
+          style={{ left: anchor.left, top: anchor.top }}
+        />
+      ) : (
+        children
+      )}
     </Popover>
   );
 }

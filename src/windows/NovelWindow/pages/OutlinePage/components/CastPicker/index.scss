@@ -19,6 +19,18 @@
 }
 
 /* 浮层：232px 固定宽，最多 280px 高（设计稿 .pop） */
+/**
+ * 画布模式下的锚点：一个零尺寸的 fixed 定位点，浮层从它下方弹出。
+ * 用 fixed 而不是跟随卡片绝对定位：浮层挂 body 门户，且画布有 CSS zoom，
+ * 只有视口坐标（getBoundingClientRect）两边才是同一套。
+ */
+.ol-pop__anchor {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
 .ol-pop {
   width: 232px;
 

@@ -2,13 +2,14 @@
  * 待归类托盘（§7.1 / FR-03）：画布左缘固定竖条，laneId=null 的事件只渲染在这里。
  * 拖拽期间指针悬入 = 高亮提示，松手 = 转待归类（store.setDragTrayHint）。
  */
-import { useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useOutlineStore, trayCount } from "../../store/useOutlineStore";
 import { chainNumbers, looseEvents, type ChainEvent } from "@/shared/novel/outline";
 import { sharedSearchHits } from "../../search-hits";
 import type { OutlineEventDTO } from "@/shared/types/electron";
 import { beginCardDrag } from "../../dragGesture";
 import EventCard, { type CardActions } from "../EventCard";
+import CastPicker from "../CastPicker";
 import "./index.scss";
 
 const asChain = (event: OutlineEventDTO): ChainEvent => ({
@@ -40,6 +41,19 @@ export default function OutlineTray() {
   const finishDrag = useOutlineStore((s) => s.finishDrag);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  /** 加出场浮层：托盘也只渲染一份（每卡一套 Popover = 每卡一套状态机） */
+  const [castPicker, setCastPicker] = useState<{
+    eventId: string;
+    anchor: { left: number; top: number };
+  } | null>(null);
+  const openCastPicker = useCallback(
+    (id: string, anchor: DOMRect): void =>
+      setCastPicker({
+        eventId: id,
+        anchor: { left: anchor.right - 18, top: anchor.bottom - 2 },
+      }),
+    [],
+  );
   const loose = useMemo(() => looseEvents(events.map(asChain)), [events]);
   const numbers = useMemo(() => chainNumbers(loose), [loose]);
   const count = trayCount(events);
@@ -79,8 +93,9 @@ export default function OutlineTray() {
       onAddCast: (id, entityId) => {
         void addCast(id, entityId);
       },
+      onOpenCastPicker: openCastPicker,
     }),
-    [zoneArm, armZone, selectEvent, removeCast, addCast],
+    [zoneArm, armZone, selectEvent, removeCast, addCast, openCastPicker],
   );
 
   return (
@@ -102,6 +117,21 @@ export default function OutlineTray() {
         待归类
         <span className="ol-tray__cnt">{count}</span>
       </div>
+      {castPicker && (
+        <CastPicker
+          entities={entities}
+          casts={castsByEvent.get(castPicker.eventId) ?? []}
+          anchor={castPicker.anchor}
+          open
+          onOpenChange={(next) => {
+            if (!next) setCastPicker(null);
+          }}
+          onPick={(entityId) => {
+            void addCast(castPicker.eventId, entityId);
+            setCastPicker(null);
+          }}
+        />
+      )}
       <div className="ol-tray__list">
         {loose.length === 0 && (
           <div className="ol-tray__empty">

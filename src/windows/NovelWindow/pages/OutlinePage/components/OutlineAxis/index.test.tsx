@@ -324,3 +324,39 @@ describe("虚拟化：区域轮廓同样只渲染视口内的（评审 P2-12）"
     }
   });
 });
+
+describe("加出场浮层：整块画布只有一份（评审 P0-1）", () => {
+  it("点任意卡的「＋」只挂一个 ol-pop，选完实体写入出场并关闭", async () => {
+    useOutlineStore.setState({
+      events: [event("e1", 0, "事件一"), event("e2", 1, "事件二")],
+      entities: [
+        { id: "n1", type: "char", name: "沈砚", aliases: "", body: "", colorSlot: "" },
+      ],
+      casts: [],
+      eras: [],
+    });
+    const { container } = render(
+      <App>
+        <OutlineAxis />
+      </App>,
+    );
+    // 两张卡各有一个「＋」，但浮层还没挂
+    expect(container.querySelectorAll(".ol-ev__cast-add")).toHaveLength(2);
+    expect(document.querySelectorAll(".ol-pop")).toHaveLength(0);
+
+    fireEvent.click(
+      container.querySelector('[data-event-id="e1"] .ol-ev__cast-add') as Element,
+    );
+    expect(document.querySelectorAll(".ol-pop")).toHaveLength(1);
+
+    fireEvent.click(document.querySelector(".ol-pop__item") as Element);
+    await waitFor(() => {
+      expect(useOutlineStore.getState().casts).toHaveLength(1);
+    });
+    expect(useOutlineStore.getState().casts[0]).toMatchObject({
+      eventId: "e1",
+      entityId: "n1",
+    });
+    expect(document.querySelectorAll(".ol-pop")).toHaveLength(0);
+  });
+});
