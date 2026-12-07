@@ -59,6 +59,7 @@ import {
 } from "../../NovelPage/services/outline-service";
 import {
   PLACEHOLDER_ERA_ID,
+  compactedEras,
   resetOutlineStore,
   useOutlineStore,
 } from "./useOutlineStore";
@@ -228,6 +229,76 @@ describe("placeEvent：槽位变更触发 era 收包", () => {
 
     const next = useOutlineStore.getState().eras.find((item) => item.id === "era1");
     expect(next).toMatchObject({ fromSlot: 0, toSlot: 1 });
+  });
+
+  it("拖进第二段的卡随段收拢一起走，仍停在段首（不留在旧槽）", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [{ id: "l1", name: "", note: "", sort: 0 }],
+      // 第一段槽 0/1；第二段是作者手动拉的两格（4..5），卡 14 从槽 2 拖进去
+      events: [event("e1", "l1", 0), event("e2", "l1", 1), event("e14", "l1", 2)],
+      eras: [era("era1", 0, 1), era("era2", 4, 5)],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+
+    // 落到第二段的首格
+    await useOutlineStore.getState().placeEvent("e14", "l1", 4);
+
+    const state = useOutlineStore.getState();
+    const era2 = state.eras.find((item) => item.id === "era2");
+    // 段被收拢到紧贴第一段（4..5 → 2..2：只有一张成员卡，bbox 只剩一格）
+    expect(era2).toMatchObject({ fromSlot: 2, toSlot: 2 });
+    // 卡必须跟着段走：留在槽 4 就是「框在左、卡在右」——拖进第二段的卡
+    // 会停在该段开头右侧两格，等于没落进段
+    expect(state.events.find((item) => item.id === "e14")?.slot).toBe(2);
+  });
+
+  it("删事件后段收缩，后续段的卡跟着段左移", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [{ id: "l1", name: "", note: "", sort: 0 }],
+      // 第一段 0..2，第二段 5..5；删掉 e3 后第一段收到 0..1，第二段跟着左移
+      events: [
+        event("e1", "l1", 0),
+        event("e2", "l1", 1),
+        event("e3", "l1", 2),
+        event("e4", "l1", 5),
+      ],
+      eras: [era("era1", 0, 2), era("era2", 5, 5)],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+
+    await useOutlineStore.getState().deleteEvent("e3");
+
+    const state = useOutlineStore.getState();
+    const era2 = state.eras.find((item) => item.id === "era2");
+    const e4 = state.events.find((item) => item.id === "e4");
+    // 第二段紧贴第一段（to=1 → from=2），卡与段同步左移 3 格
+    expect(era2).toMatchObject({ fromSlot: 2, toSlot: 2 });
+    expect(e4?.slot).toBe(2);
+  });
+
+  it("落格后 store 的段已收拢，渲染层 compactedEras 不再搬框", async () => {
+    useOutlineStore.setState({
+      project: project("p1", null),
+      lanes: [{ id: "l1", name: "", note: "", sort: 0 }],
+      events: [event("e1", "l1", 0), event("e2", "l1", 1), event("e14", "l1", 2)],
+      eras: [era("era1", 0, 1), era("era2", 4, 5)],
+      zones: [],
+      casts: [],
+      entities: [],
+    });
+
+    await useOutlineStore.getState().placeEvent("e14", "l1", 4);
+
+    const state = useOutlineStore.getState();
+    // 渲染层会对 eras 再跑一遍 compactEras：若 store 里的段还带洞，这一步就会
+    // 只搬段框、卡留在原槽——两次收拢必须同源，否则首帧就是错位的
+    expect(compactedEras(state.eras)).toEqual(state.eras);
   });
 });
 

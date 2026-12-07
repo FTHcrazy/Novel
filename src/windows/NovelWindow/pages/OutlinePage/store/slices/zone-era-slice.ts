@@ -12,6 +12,7 @@ import {
   asChain,
   asEraRange,
   adaptEras,
+  persistShiftedEvents,
   mergeEraRanges,
   PLACEHOLDER_ERA_ID,
   ZONE_COLOR_SLOTS,
@@ -21,6 +22,7 @@ import {
   deleteOutlineEra,
   deleteOutlineZone,
   saveOutlineEra,
+  saveOutlineEras,
   saveOutlineEvent,
   saveOutlineZone,
 } from "../../../NovelPage/services/outline-service";
@@ -157,10 +159,16 @@ export const createZoneEraSlice: OutlineSlice<ZoneEraSlice> = (set, get) => ({
     get().pushUndo();
     const withNew = [...eras, era];
     const placed = resolveEraOverlaps(withNew, era.id, from, to);
-    const resolved = adaptEras(state.events, mergeEraRanges(withNew, placed.eras));
-    set({ eras: ensurePlaceholderEra(resolved) });
+    const adapted = adaptEras(
+      state.events,
+      mergeEraRanges(withNew, placed.eras),
+    );
+    const resolved = adapted.eras;
+    // 新段把后面的段顶开 → 被顶开的段里的卡跟着走
+    set({ eras: ensurePlaceholderEra(resolved), events: adapted.events });
     const saved = resolved.find((item) => item.id === era.id) ?? era;
     await commit(saveOutlineEra({ ...saved, projectId: state.project.id }));
+    await persistShiftedEvents(state.project.id, state.events, adapted.events);
     for (const item of resolved) {
       if (item.id === era.id) continue;
       const beforeState = eras.find((prev) => prev.id === item.id);
@@ -189,14 +197,14 @@ export const createZoneEraSlice: OutlineSlice<ZoneEraSlice> = (set, get) => ({
     // 占位段「转正」：任何改名 / 改范围都让它变成普通段（落库）
     if (id === PLACEHOLDER_ERA_ID) {
       const real: OutlineEraDTO = { ...next, id: `ol-era-${Date.now()}` };
-      const eras = ensurePlaceholderEra(
-        adaptEras(
-          state.events,
-          state.eras.filter((item) => item.id !== PLACEHOLDER_ERA_ID).concat(real),
-        ),
+      const adapted = adaptEras(
+        state.events,
+        state.eras.filter((item) => item.id !== PLACEHOLDER_ERA_ID).concat(real),
       );
-      set({ eras });
+      const eras = ensurePlaceholderEra(adapted.eras);
+      set({ eras, events: adapted.events });
       await commit(saveOutlineEra({ ...real, projectId }));
+      await persistShiftedEvents(projectId, state.events, adapted.events);
       return;
     }
     // 手动改长度：编辑段新范围生效 → 邻段保跨度让位 → 空洞收拢；
@@ -270,12 +278,31 @@ export const createZoneEraSlice: OutlineSlice<ZoneEraSlice> = (set, get) => ({
 
   deleteEra: async (id) => {
     if (id === PLACEHOLDER_ERA_ID) return; // 占位段不可删（§8.5）
-    const era = get().eras.find((item) => item.id === id);
+    const state = get();
+    const era = state.eras.find((item) => item.id === id);
     get().pushUndo();
-    set({
-      eras: ensurePlaceholderEra(get().eras.filter((item) => item.id !== id)),
-    });
+    // 删段后相邻段收拢：渲染层的 compactedEras 也会收拢，但它只搬段框——
+    // 段内的卡必须同步跟着走，否则「框在左、卡在右」。这里一次算好并落库，
+    // 保证重启后段与卡的相对位置与画布一致（不然又回到有洞的旧区间）。
+    const adapted = adaptEras(
+      state.events,
+      state.eras.filter((item) => item.id !== id),
+    );
+    set({ eras: ensurePlaceholderEra(adapted.eras), events: adapted.events });
     await commit(deleteOutlineEra(id));
+    if (state.project) {
+      await persistShiftedEvents(state.project.id, state.events, adapted.events);
+      const moved = adapted.eras.filter((item) => {
+        const before = state.eras.find((prev) => prev.id === item.id);
+        return (
+          before !== undefined &&
+          (before.fromSlot !== item.fromSlot || before.toSlot !== item.toSlot)
+        );
+      });
+      if (moved.length > 0) {
+        await commit(saveOutlineEras(state.project.id, moved));
+      }
+    }
     // 渲染层 compactedEras 会把空洞收拢：相邻段贴过来，事件槽号不变
     void fb().message.success(
       `已删除时间段「${era?.name || "未命名时间段"}」· 事件不受影响，相邻段已收拢`,

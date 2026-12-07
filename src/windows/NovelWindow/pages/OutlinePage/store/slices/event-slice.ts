@@ -10,6 +10,7 @@ import {
   commit,
   fb,
   adaptEras,
+  persistShiftedEvents,
   PLACEHOLDER_ERA_ID,
 } from "../outline-support";
 import {
@@ -86,10 +87,12 @@ export const createEventSlice: OutlineSlice<EventSlice> = (set, get) => ({
     const events = state.events.map((event) =>
       event.laneId === laneId ? { ...event, laneId: null } : event,
     );
-    const eras = adaptEras(events, state.eras);
+    // 段可能因成员流失而收缩 → 后面的段左移；段内的卡必须跟着走
+    const adapted = adaptEras(events, state.eras);
+    const eras = adapted.eras;
     set({
       lanes: state.lanes.filter((item) => item.id !== laneId),
-      events,
+      events: adapted.events,
       // 浮卡宿主不在格里了：内存侧一并收回（守卫 11；DB 侧 lane-delete 已做）
       casts: state.casts.map((cast) =>
         movedIds.has(cast.eventId) && (cast.cardX !== null || cast.cardY !== null)
@@ -102,6 +105,8 @@ export const createEventSlice: OutlineSlice<EventSlice> = (set, get) => ({
     await commit(deleteOutlineLane(laneId));
     const projectId = state.project?.id;
     if (projectId) {
+      // 被段位移带动的卡先落库（段收缩 → 后续段左移 → 段内卡跟走）
+      await persistShiftedEvents(projectId, events, adapted.events);
       // 收缩过的时间段一次批量写：逐个 save 是 N 次 IPC + N 次 fsync
       // （删一条线可能牵动几十个 era，评审 P2-14）
       const changed = eras.filter((era) => {
@@ -156,13 +161,22 @@ export const createEventSlice: OutlineSlice<EventSlice> = (set, get) => ({
     };
     // 新开一槽，槽位变更同样触发 era 自适应（守卫 7）
     const events = [...state.events, event];
+    const adapted = adaptEras(events, state.eras);
+    // 新卡自己也可能被段位移带偏（所在段收拢）：落库用最终槽号
+    const placed = adapted.events.find((item) => item.id === event.id) ?? event;
     set({
-      events,
-      eras: adaptEras(events, state.eras),
+      events: adapted.events,
+      eras: adapted.eras,
       selEventId: event.id,
       zoneArm: null,
     });
-    await commit(saveOutlineEvent({ ...event, projectId: state.project.id }));
+    await commit(saveOutlineEvent({ ...placed, projectId: state.project.id }));
+    await persistShiftedEvents(
+      state.project.id,
+      events,
+      adapted.events,
+      new Set([event.id]),
+    );
   },
 
   /** 在此事件后新增（设计稿右键「＋ 在此事件后新增」）：不改整条链的顺序，
@@ -190,13 +204,21 @@ export const createEventSlice: OutlineSlice<EventSlice> = (set, get) => ({
       starred: false,
     };
     const events = [...state.events, event];
+    const adapted = adaptEras(events, state.eras);
+    const placed = adapted.events.find((item) => item.id === event.id) ?? event;
     set({
-      events,
-      eras: adaptEras(events, state.eras),
+      events: adapted.events,
+      eras: adapted.eras,
       selEventId: event.id,
       zoneArm: null,
     });
-    await commit(saveOutlineEvent({ ...event, projectId: state.project.id }));
+    await commit(saveOutlineEvent({ ...placed, projectId: state.project.id }));
+    await persistShiftedEvents(
+      state.project.id,
+      events,
+      adapted.events,
+      new Set([event.id]),
+    );
     void fb().message.success("已新建一段（插入同格堆叠尾）· 在右栏改标题");
   },
 
@@ -251,15 +273,25 @@ export const createEventSlice: OutlineSlice<EventSlice> = (set, get) => ({
     const next: OutlineEventDTO = { ...event, laneId, slot, sort };
     const events = state.events.map((item) => (item.id === id ? next : item));
     // 所有槽位变更路径都触发 era 自适应（守卫 7）
-    const eras = adaptEras(events, state.eras);
+    const adapted = adaptEras(events, state.eras);
+    const eras = adapted.eras;
+    // 落格的卡也会被段位移带走：段收拢 / 让位后卡跟着走，才不会「框在左、卡在右」
+    // （真机反馈：拖进第二段却停在该段开头右侧——段被收拢，卡留在旧槽）
+    const landed = adapted.events.find((item) => item.id === id) ?? next;
     const casts =
       laneId === null
         ? state.casts.map((cast) =>
             cast.eventId === id ? { ...cast, cardX: null, cardY: null } : cast,
           )
         : state.casts;
-    set({ events, eras, casts });
-    await commit(saveOutlineEvent({ ...next, projectId: state.project.id }));
+    set({ events: adapted.events, eras, casts });
+    await commit(saveOutlineEvent({ ...landed, projectId: state.project.id }));
+    await persistShiftedEvents(
+      state.project.id,
+      events,
+      adapted.events,
+      new Set([id]),
+    );
     for (const era of eras) {
       const before = state.eras.find((item) => item.id === era.id);
       if (
@@ -281,14 +313,17 @@ export const createEventSlice: OutlineSlice<EventSlice> = (set, get) => ({
     const removed = state.events.find((item) => item.id === id);
     get().pushUndo();
     const events = state.events.filter((item) => item.id !== id);
-    const eras = adaptEras(events, state.eras);
+    // 删卡 → 段收缩 → 后续段左移：段内的卡跟着走
+    const adapted = adaptEras(events, state.eras);
+    const eras = adapted.eras;
     set({
-      events,
+      events: adapted.events,
       eras,
       casts: state.casts.filter((cast) => cast.eventId !== id),
       selEventId: state.selEventId === id ? null : state.selEventId,
     });
     await commit(deleteOutlineEvent(id));
+    await persistShiftedEvents(state.project.id, events, adapted.events);
     for (const era of eras) {
       const before = state.eras.find((item) => item.id === era.id);
       if (

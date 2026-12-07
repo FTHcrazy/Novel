@@ -14,7 +14,13 @@ import {
   type EraRange,
   type ZoneRange,
 } from "./tidy";
-import { compactEras, countEraMembers, normalizeEras, resolveEraOverlaps } from "./eras";
+import {
+  compactEras,
+  countEraMembers,
+  normalizeEras,
+  normalizeErasWithShifts,
+  resolveEraOverlaps,
+} from "./eras";
 import {
   GUTTER,
   EV_W,
@@ -286,6 +292,25 @@ describe("eras：时代带自适应（FR-15）", () => {
     // c 就近并入 e2 → [3,3]，随后空洞收拢把 e2 拉到紧贴 e1 的槽 2
     expect(result.find((era) => era.id === "e2")).toMatchObject({ fromSlot: 2, toSlot: 2 });
     expect(countEraMembers({ id: "e1", name: "", fromSlot: 0, toSlot: 1 }, events)).toBe(2);
+  });
+
+  it("normalizeErasWithShifts：段被收拢时给出段内卡的平移量（卡跟段走）", () => {
+    const eras: EraRange[] = [
+      { id: "e1", name: "一", fromSlot: 0, toSlot: 1 },
+      { id: "e2", name: "二", fromSlot: 4, toSlot: 5 },
+    ];
+    const events = [ev("a", "main", 0), ev("b", "main", 1), ev("c", "main", 4)];
+    const { eras: next, shifts } = normalizeErasWithShifts(eras, events);
+    // e2 只有成员 c@4 → bbox 4..4 → 收拢到紧贴 e1 的 2..2
+    expect(next.find((era) => era.id === "e2")).toMatchObject({
+      fromSlot: 2,
+      toSlot: 2,
+    });
+    // 成员卡跟着段平移 −2 格：不搬卡就会出现「框在左、卡在右」
+    expect(shifts.get("c")).toBe(-2);
+    // 没被搬动的段不许产生位移条目（否则前排的卡被无端挪走）
+    expect(shifts.has("a")).toBe(false);
+    expect(shifts.has("b")).toBe(false);
   });
 
   it("normalizeEras：空段保留手动范围（拉伸空段 = 划领地，RK-32）", () => {

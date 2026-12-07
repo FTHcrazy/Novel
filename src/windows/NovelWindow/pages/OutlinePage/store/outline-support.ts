@@ -15,10 +15,11 @@ import type {
   OutlineEventDTO,
 } from "@/shared/types/electron";
 import {
-  normalizeEras,
+  normalizeErasWithShifts,
   type ChainEvent,
   type EraRange,
 } from "@/shared/novel/outline";
+import { saveOutlineEvent } from "../../NovelPage/services/outline-service";
 
 export const UNDO_LIMIT = 50;
 
@@ -85,19 +86,57 @@ export const asEraRange = (era: OutlineEraDTO): EraRange => ({
   toSlot: era.toSlot,
 });
 
-/** 槽位变更路径统一收口：era 自适应（守卫 7/8） */
+/** 槽位变更路径统一收口：era 自适应（守卫 7/8）+ **段内卡跟随段位移**
+ *
+ *  让位 / 收拢只搬段框；不同步搬卡就会出现「框在左、卡在右」——真机反馈里
+ *  「卡拖进第二段却停在段开头右侧」就是这条漏了（段从 4..5 收拢到 2..2，卡
+ *  仍留在槽 4）。位移口径由 normalizeErasWithShifts 给出，这里落成新槽号。 */
 export function adaptEras(
   events: OutlineEventDTO[],
   eras: OutlineEraDTO[],
-): OutlineEraDTO[] {
-  const normalized = normalizeEras(eras.map(asEraRange), events.map(asChain));
+): { events: OutlineEventDTO[]; eras: OutlineEraDTO[] } {
+  const outcome = normalizeErasWithShifts(eras.map(asEraRange), events.map(asChain));
   // 归一化按 id 保序输出；写回 DTO
-  return eras.map((era) => {
-    const next = normalized.find((item) => item.id === era.id);
+  const nextEras = eras.map((era) => {
+    const next = outcome.eras.find((item) => item.id === era.id);
     return next
       ? { ...era, fromSlot: next.fromSlot, toSlot: next.toSlot }
       : era;
   });
+  if (outcome.shifts.size === 0) return { events, eras: nextEras };
+  const nextEvents = events.map((event) => {
+    const delta = outcome.shifts.get(event.id);
+    return delta === undefined
+      ? event
+      : { ...event, slot: Math.max(0, event.slot + delta) };
+  });
+  return { events: nextEvents, eras: nextEras };
+}
+
+/**
+ * 被段位移带动的卡统一落库（调用方自己改的那张用 skip 排除，避免重复写）
+ *
+ * 这些卡的槽号变化是「段动」的连带结果，不写库则重启后卡回到旧槽、又跟段
+ * 脱节。并行发起而不是串行 await：一次落格可能带动同段十几张卡。
+ */
+export async function persistShiftedEvents(
+  projectId: string,
+  before: readonly OutlineEventDTO[],
+  after: readonly OutlineEventDTO[],
+  skip?: ReadonlySet<string>,
+): Promise<void> {
+  const prev = new Map(before.map((event) => [event.id, event.slot]));
+  const moved = after.filter((event) => {
+    if (skip?.has(event.id)) return false;
+    const slot = prev.get(event.id);
+    return slot !== undefined && slot !== event.slot;
+  });
+  if (moved.length === 0) return;
+  await commit(
+    Promise.all(
+      moved.map((event) => saveOutlineEvent({ ...event, projectId })),
+    ).then((results) => results.every(Boolean)),
+  );
 }
 
 /** 纯区间结果（EraRange）合并回渲染层 DTO：保住 note / colorSlot / sort */

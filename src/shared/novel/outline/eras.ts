@@ -36,6 +36,19 @@ function nearestEraIndex(eras: readonly EraRange[], slot: number): number {
 }
 
 /**
+ * ① 全量自适应的完整结果：新区间 + 「段被搬动多少格」。
+ *
+ * `shifts` 是段与卡不脱节的唯一凭证：让位 / 收拢只搬段框，不搬卡；调用方
+ * 必须按 shifts 把段内的卡一起平移，否则画布上就是「框在左、卡在右」——
+ * 拖进某段的卡看着像没落进段（真机反馈：拖进第二段却停在该段开头右侧）。
+ */
+export interface EraNormalizeOutcome {
+  eras: EraRange[];
+  /** 事件 id → 需要平移的槽数（仅段真的被搬动时才有条目） */
+  shifts: Map<string, number>;
+}
+
+/**
  * ① 全量自适应：成员归属 → bbox 重算 → 邻段让位 → 空洞收拢。
  * 输入不动，返回新区间数组（顺序保持输入序）；无变化时返回的区间与输入相等。
  */
@@ -43,9 +56,24 @@ export function normalizeEras(
   eras: readonly EraRange[],
   events: readonly ChainEvent[],
 ): EraRange[] {
-  if (eras.length === 0) return [...eras];
+  return normalizeErasWithShifts(eras, events).eras;
+}
+
+/**
+ * 同 normalizeEras，另带段内事件的平移量。
+ *
+ * 位移口径 = 最终 fromSlot − bbox 阶段的 fromSlot（让位与收拢都只做整体平移、
+ * 保跨度，所以这一个差值对段内每个成员都成立）。无成员的段不产生位移条目。
+ */
+export function normalizeErasWithShifts(
+  eras: readonly EraRange[],
+  events: readonly ChainEvent[],
+): EraNormalizeOutcome {
+  if (eras.length === 0) return { eras: [], shifts: new Map() };
   // 成员归属：区间内 = 成员；覆盖外事件就近并入（含全部段都没覆盖的事件）
   const members: number[][] = eras.map(() => []);
+  /** 事件 → 所属段的数组下标（平移时按它把卡跟着段一起搬） */
+  const hostOf = new Map<string, number>();
   const covered = (slot: number): boolean =>
     eras.some((era) => slot >= era.fromSlot && slot <= era.toSlot);
   for (const event of events) {
@@ -55,11 +83,15 @@ export function normalizeEras(
     );
     if (inside >= 0) {
       members[inside].push(event.slot);
+      hostOf.set(event.id, inside);
       continue;
     }
     if (covered(event.slot)) continue;
     const nearest = nearestEraIndex(eras, event.slot);
-    if (nearest >= 0) members[nearest].push(event.slot);
+    if (nearest >= 0) {
+      members[nearest].push(event.slot);
+      hostOf.set(event.id, nearest);
+    }
   }
 
   // bbox 重算：有成员段 = 成员 bbox；空段保留手动范围（作者领地，RK-32）
@@ -90,7 +122,22 @@ export function normalizeEras(
   }
 
   // 空洞收拢：手动路径也收拢（v8.0）
-  return compactEras(packed);
+  const result = compactEras(packed);
+
+  // 位移：最终起点 − bbox 阶段起点。让位 / 收拢都保跨度，故整段成员同一差值
+  const finalById = new Map(result.map((era) => [era.id, era]));
+  const shifts = new Map<string, number>();
+  eras.forEach((era, index) => {
+    const after = finalById.get(era.id);
+    if (!after) return;
+    const delta = after.fromSlot - working[index].fromSlot;
+    if (delta === 0) return;
+    for (const [eventId, host] of hostOf) {
+      if (host === index) shifts.set(eventId, delta);
+    }
+  });
+
+  return { eras: result, shifts };
 }
 
 /**

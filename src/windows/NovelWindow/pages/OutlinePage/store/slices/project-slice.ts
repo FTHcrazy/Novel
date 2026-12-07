@@ -23,6 +23,7 @@ import {
 import {
   commit,
   fb,
+  adaptEras,
   ensurePlaceholderEra,
   currentLoadSeq,
   nextLoadSeq,
@@ -84,15 +85,21 @@ export const createProjectSlice: OutlineSlice<ProjectSlice> = (set, get) => {
         set({ loading: false, project: null });
         return;
       }
+      // 装载即对齐（段框与卡同源）：库里可能留着「段间有洞」的历史区间，而
+      // 渲染层会按 compactedEras 收拢段框——框左移而卡不动就是首帧错位
+      // （卡看着没落在段里）。这里用同一套自适应把卡与段一次对齐；算法幂等，
+      // 不额外写库，后续任何编辑都会把对齐后的槽号自然写回。
+      const seeded = ensurePlaceholderEra(bundle.eras);
+      const adapted = adaptEras(bundle.events, seeded);
       set({
         loading: false,
         project: bundle.project,
         lanes: bundle.lanes,
-        events: bundle.events,
+        events: adapted.events,
         entities: bundle.entities,
         casts: bundle.casts,
         zones: bundle.zones,
-        eras: ensurePlaceholderEra(bundle.eras),
+        eras: adapted.eras,
         chapterRefs: bundle.chapterRefs,
         selEventId: null,
         selEntityId: null,

@@ -83,15 +83,22 @@ export const createTidyDragSlice: OutlineSlice<TidyDragSlice> = (set, get) => ({
       const range = result.eraRemaps.get(era.id);
       return range ? { ...era, ...range } : era;
     });
-    // 重映射后仍要让位 / 收拢（区段可能因 bbox 变化互相顶到）
-    const eras = adaptEras(events, remapped);
+    // 重映射后仍要让位 / 收拢（区段可能因 bbox 变化互相顶到）；被搬动的段
+    // 里的卡跟着走，整存一次落库
+    const adapted = adaptEras(events, remapped);
+    const eras = adapted.eras;
     // FR-24 ②：浮卡统一收回卡内（整理是定稿动作）
     const casts = state.casts.map((cast) =>
       cast.cardX === null && cast.cardY === null
         ? cast
         : { ...cast, cardX: null, cardY: null },
     );
-    set({ events, zones, eras: ensurePlaceholderEra(eras), casts });
+    set({
+      events: adapted.events,
+      zones,
+      eras: ensurePlaceholderEra(eras),
+      casts,
+    });
     // 闪光反馈：净移动的卡（拆堆叠绕一圈回原位的零移动不闪）。
     // 熄灭由 store 自持定时器负责——组件不本地追 token，否则切换
     // 大纲/时间轴视图重挂载时会重新起播一轮闪光
@@ -103,7 +110,7 @@ export const createTidyDragSlice: OutlineSlice<TidyDragSlice> = (set, get) => ({
     void commit(
       bulkSaveOutline(state.project.id, {
         lanes: state.lanes,
-        events,
+        events: adapted.events,
         entities: state.entities,
         casts,
         zones,
