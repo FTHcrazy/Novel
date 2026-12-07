@@ -16,12 +16,27 @@
   background: var(--app-bg);
 }
 
-.ol-hcanvas {
+/* ── 缩放占位层（评审 P2-18）──
+   画布本体用 `transform: scale` 缩放，布局尺寸恒为自然坐标（卡高实测、连线、
+   命中都按自然 px 写）；滚动范围不随 transform 变，所以由这层按
+   「自然尺寸 × zoom」撑出。--ol-zoom / --ol-w / --ol-h 由 axis-scale.sizerStyle
+   注入，换算口径只在那一个文件里。 */
+.ol-zsizer {
   position: relative;
-  min-width: 100%;
-  // 画布铺满可视高度：inline 只给 minHeight（内容下限），这里吃满容器，
-  // 空槽区域的行格背景才能一直铺到窗口底（v9 行为）。
-  height: 100%;
+  width: max(100%, calc(var(--ol-w) * var(--ol-zoom)));
+  min-height: max(100%, calc(var(--ol-h) * var(--ol-zoom)));
+}
+
+.ol-hcanvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: scale(var(--ol-zoom));
+  transform-origin: 0 0;
+  /* 自然坐标下铺满可见区：父层是缩放后的占位宽高，除回去才对应（内联只给
+     minHeight 作为内容下限；这里吃满容器，空槽区域的行格背景才能铺到窗口底） */
+  min-width: calc(100% / var(--ol-zoom));
+  height: calc(100% / var(--ol-zoom));
 }
 
 .ol-vcols {
@@ -35,15 +50,22 @@
 }
 
 .ol-vwrap {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: flex;
   align-items: stretch;
+  transform: scale(var(--ol-zoom));
+  transform-origin: 0 0;
   /* 设计稿 .v-canvas gap:48px：时间段 rail 与第一条轨道之间留白，
-     否则纵向画布左边「两套表格」直接贴在一起读不出层次 */
+     否则纵向画布左边「两套表格」直接贴在一起读不出层次。
+     gap 宽度同时登记为 axis-geometry.V_RAIL_GAP（占位层算自然宽要用） */
   gap: 48px;
-  position: relative;
   width: max-content;
-  min-width: 100%;
-  min-height: 100%;
+  /* 自然坐标下铺满可见区：占位层是缩放后的尺寸，除回去才对得上；
+     内容比视口高时按内容高（--ol-h 是占位层的自然高） */
+  min-width: calc(100% / var(--ol-zoom));
+  min-height: max(var(--ol-h), calc(100% / var(--ol-zoom)));
 }
 
 /* ── 纵向列（设计稿 .v-col）：列头 36 + 区域标签留白 56 → 首槽 92 ── */
@@ -262,6 +284,7 @@
 /* ── 纵向共享 rail（横向标尺的 90° 镜像） ── */
 .ol-vrail {
   position: relative;
+  /* 宽度同时登记为 axis-geometry.V_RAIL_W（占位层算画布自然宽要用） */
   width: 112px;
   flex: 0 0 auto;
   background:
@@ -886,7 +909,7 @@ span.ol-band__label .ol-inline-bare.ant-input.ant-input-focused {
 }
 
 /* 浮卡收纳汇总条：sticky 钉在滚动容器视口右下，长画布滚动时始终可见
-   （绝对定位锚画布底会随内容滚走）；不进 zoom 画布子树，尺寸不随缩放 */
+   （绝对定位锚画布底会随内容滚走）；不进缩放画布子树，尺寸不随缩放 */
 .ol-floatbar {
   position: sticky;
   right: 20px;

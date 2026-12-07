@@ -12,6 +12,7 @@
  * 画布骨架。其余按关注点拆到同级文件：
  * - use-axis-geometry  数据 + 视口 → 坐标（行带 / 列带 / 卡矩形 / 可见区间）
  * - virtual-range      可见区间纯函数      - use-viewport  滚动画布视口测量
+ * - axis-scale         缩放换算唯一产地（屏幕 ↔ 自然坐标、滚动占位尺寸）
  * - ZoneLayer          区域并集轮廓        - EraLayer      时间线段（横 / 纵）
  * - LinkLayer          推进链箭头与断口    - FloatLayer    浮卡与牵线
  * - DragHighlight      落格高亮（只订阅 drag.target）
@@ -19,7 +20,7 @@
  * - axis-menu-items    右键条目（纯函数）  - axis-geometry  常量与取色
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, InputNumber, Modal } from "antd";
+import { Button } from "antd";
 import {
   EV_W,
   GUTTER,
@@ -46,7 +47,7 @@ import {
   useEraResize,
   useWheelZoom,
 } from "./use-axis-gestures";
-import { useAxisViewport, VIEWPORT_PAD_X, VIEWPORT_PAD_Y } from "./use-viewport";
+import { useAxisViewport } from "./use-viewport";
 import { useMeasuredCardHeight } from "./use-card-height";
 import { useAxisGeometry } from "./use-axis-geometry";
 import {
@@ -54,11 +55,14 @@ import {
   LANES_TOP,
   NOOP_CARD_ACTIONS,
   STRIP_H,
+  V_RAIL_GAP,
+  V_RAIL_W,
   V_SLOTS_TOP,
   V_SLOT_PAD,
   laneColorOf,
   zoneColor,
 } from "./axis-geometry";
+import { scrollForCenter, sizerStyle, toCanvasPoint } from "./axis-scale";
 import { ContextMenu, ZoneStyleMenu, type MenuEntry } from "./axis-parts";
 import FloatLayer from "./FloatLayer";
 import CastPicker from "../CastPicker";
@@ -66,6 +70,8 @@ import ZoneLayer, { type ZoneActions } from "./ZoneLayer";
 import { EraRail, EraStrip, type EraPreview } from "./EraLayer";
 import LaneHead from "./LaneHead";
 import LinkLayer from "./LinkLayer";
+import EraLengthModal from "./EraLengthModal";
+import type { EraLengthDraft } from "./EraLengthModal";
 import {
   canvasMenuItems,
   eraMenuItems,
@@ -125,9 +131,6 @@ export default function OutlineAxis() {
   const axisRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
-  /** 缩放换算：屏幕坐标 → 画布自然坐标（CSS zoom 只缩显示，几何常量仍是自然 px） */
-  const toCanvasX = (clientX: number, rectLeft: number): number =>
-    (clientX - rectLeft) / zoom;
   /** chip 拖拽幽灵（fixed，跟手；用 ref 改位置，避免每帧 React 渲染整块画布） */
   const castGhostRef = useRef<HTMLDivElement>(null);
 
@@ -154,11 +157,7 @@ export default function OutlineAxis() {
     y: number;
   } | null>(null);
   /** 「改长度…」弹框：只改跨度，起点不动（长度 ≥ 1 格） */
-  const [eraEdit, setEraEdit] = useState<{
-    id: string;
-    from: number;
-    len: number;
-  } | null>(null);
+  const [eraEdit, setEraEdit] = useState<EraLengthDraft | null>(null);
   /** 右键菜单（.cmenu）与区域样式浮层（.zmenu） */
   const [menu, setMenu] = useState<{
     x: number;
@@ -239,8 +238,8 @@ export default function OutlineAxis() {
 
   /* ── 画布滚动定位（搜索命中 / Ctrl+Enter 共用）──
      手动把卡心对到滚动容器视口中心：scrollIntoView 会被更外层的滚动祖先
-     劫持（滚了外层不滚内层），且对 zoom 画布的坐标换算不可靠——两边都用
-     getBoundingClientRect（视觉像素），scrollBy 增量即准确。
+     劫持（滚了外层不滚内层）；滚动范围按视觉像素计，用 axis-scale 的换算
+     一处折算，不在组件里再写一遍 ×zoom。
      虚拟化之后目标卡可能还不在 DOM 里：这时先用 cardBoxes 的几何滚到位，
      下一帧卡片渲染出来再精确对一次心。 */
   useEffect(() => {
@@ -265,15 +264,13 @@ export default function OutlineAxis() {
 
     const box = cardBoxes.get(scrollRequest.eventId);
     if (box) {
-      const safeZoom = zoom > 0 ? zoom : 1;
-      axis.scrollLeft =
-        ((box.left + box.right) / 2) * safeZoom +
-        VIEWPORT_PAD_X -
-        axis.clientWidth / 2;
-      axis.scrollTop =
-        ((box.top + box.bottom) / 2) * safeZoom +
-        VIEWPORT_PAD_Y -
-        axis.clientHeight / 2;
+      const at = scrollForCenter(
+        { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 },
+        axis,
+        zoom,
+      );
+      axis.scrollLeft = at.left;
+      axis.scrollTop = at.top;
     }
     useOutlineStore.setState({ scrollRequest: null });
     const frame = window.requestAnimationFrame(() => {
@@ -540,6 +537,14 @@ export default function OutlineAxis() {
   const lastBand = laneBands[laneBands.length - 1];
   const hCanvasHeight =
     (lastBand ? lastBand.top + lastBand.height : LANES_TOP) + 64;
+  /* 画布自然尺寸（缩放前的布局尺寸，也是滚动占位层的换算基准）：
+     横向 = GUTTER + 槽位 + 右侧留白；纵向 = rail + 间隙 + 列区 + 右侧留白 */
+  const hCanvasWidth = GUTTER + slotCount * STEP + 80;
+  const lastCol = colBands[colBands.length - 1];
+  const vColsWidth = lastCol
+    ? lastCol.left + lastCol.width + 80
+    : V_GUTTER + sortedLanes.length * (V_COL_W + V_COL_GAP);
+  const vCanvasWidth = V_RAIL_W + V_RAIL_GAP + vColsWidth;
 
   /* 浮卡（cardX/cardY 都有值才画） */
   const floatCasts = casts.filter(
@@ -589,10 +594,8 @@ export default function OutlineAxis() {
     };
     if (dir === "h" && target.closest(".ol-strip") && rect) {
       // 换算扣除 GUTTER 偏移：点击列 = 新段起始格（默认 2 格）
-      const col = Math.max(
-        0,
-        Math.floor((toCanvasX(e.clientX, rect.left) - GUTTER) / STEP),
-      );
+      const point = toCanvasPoint(e.clientX, e.clientY, rect, zoom);
+      const col = Math.max(0, Math.floor((point.x - GUTTER) / STEP));
       setMenu({
         x: e.clientX,
         y: e.clientY,
@@ -686,18 +689,20 @@ export default function OutlineAxis() {
   return (
     <div className="ol-axis" ref={axisRef} onContextMenu={openCanvasMenu}>
       {dir === "h" ? (
+        /* 缩放占位层（评审 P2-18）：画布本体 `transform: scale`，布局尺寸保持
+           自然坐标；滚动范围由这层按「自然尺寸 × zoom」撑出（--ol-* 变量由
+           axis-scale.sizerStyle 注入，JS 侧不再手算乘法）。 */
         <div
-          className={`ol-hcanvas${dragging ? " is-dragging" : ""}`}
-          ref={canvasRef}
-          role="list"
-          aria-label="时间轴事件"
-          style={{
-            width: GUTTER + slotCount * STEP + 80,
-            minHeight: hCanvasHeight,
-            // CSS zoom（Chromium）：布局与滚动条随之缩放，滚动容器无需自算 sizer
-            zoom,
-          }}
+          className="ol-zsizer"
+          style={sizerStyle(hCanvasWidth, hCanvasHeight, zoom)}
         >
+          <div
+            className={`ol-hcanvas${dragging ? " is-dragging" : ""}`}
+            ref={canvasRef}
+            role="list"
+            aria-label="时间轴事件"
+            style={{ width: hCanvasWidth, minHeight: hCanvasHeight }}
+          >
           <div
             className="ol-strip__head"
             style={{ width: 92, height: STRIP_H }}
@@ -740,29 +745,26 @@ export default function OutlineAxis() {
           {highlight}
           {linksLayer}
           {floatLayer}
+          </div>
         </div>
       ) : (
-        <div className="ol-vwrap" style={{ zoom }}>
-          <EraRail
-            {...eraLayerProps}
-            railHeight={vColsHeight}
-            rowPitch={rowPitch}
-          />
-          <div
-            className={`ol-vcols${dragging ? " is-dragging" : ""}`}
-            ref={canvasRef}
-            role="list"
-            aria-label="时间轴事件"
-            style={{
-              width:
-                colBands.length > 0
-                  ? colBands[colBands.length - 1].left +
-                    colBands[colBands.length - 1].width +
-                    80
-                  : V_GUTTER + sortedLanes.length * (V_COL_W + V_COL_GAP),
-              minHeight: vColsHeight,
-            }}
-          >
+        <div
+          className="ol-zsizer"
+          style={sizerStyle(vCanvasWidth, vColsHeight, zoom)}
+        >
+          <div className="ol-vwrap">
+            <EraRail
+              {...eraLayerProps}
+              railHeight={vColsHeight}
+              rowPitch={rowPitch}
+            />
+            <div
+              className={`ol-vcols${dragging ? " is-dragging" : ""}`}
+              ref={canvasRef}
+              role="list"
+              aria-label="时间轴事件"
+              style={{ width: vColsWidth, minHeight: vColsHeight }}
+            >
             {sortedLanes.map((lane, laneIdx) => (
               <div
                 key={lane.id}
@@ -784,13 +786,14 @@ export default function OutlineAxis() {
             {highlight}
             {linksLayer}
             {floatLayer}
+            </div>
           </div>
         </div>
       )}
 
       {/* 加出场浮层：整块画布唯一一份（评审 P0-1）。
-          用 fixed 锚点 + 门户渲染：画布子树有 CSS zoom，只有视口坐标两边
-          才是同一套；卡片里的「＋」只上报 id 与自身 getBoundingClientRect。 */}
+          用 fixed 锚点 + 门户渲染：画布子树在缩放的 sizer 里，只有视口坐标
+          两边才是同一套；卡片里的「＋」只上报 id 与自身 getBoundingClientRect。 */}
       {castPicker && (
         <CastPicker
           entities={entities}
@@ -819,7 +822,7 @@ export default function OutlineAxis() {
           const slotInfo = chainIndexOf.get(dragEventId);
           // 整卡跟手（设计稿 .ev-wrap.moving）：复用卡片本体，视觉与原位完全一致，
           // 不另造一个简化幽灵——尺寸/内容/chip 折行都自然对齐。
-          // ghost 是 fixed 定位、渲染在 zoom 容器外，不会随画布缩放——
+          // ghost 是 fixed 定位、渲染在缩放容器外，不会随画布缩放——
           // 用 transform: scale 补上（left/top 不受 transform 影响，跟随逻辑无需换算）
           return (
             <div
@@ -875,68 +878,14 @@ export default function OutlineAxis() {
       )}
 
       {/* 改长度：右键时间段 → ⤢ 改长度…（§13）：起点不动，只改跨几格 */}
-      <Modal
-        title="改时间段长度"
-        open={eraEdit !== null}
-        okText="保存"
-        cancelText="取消"
-        onCancel={() => setEraEdit(null)}
-        onOk={() => {
-          if (!eraEdit) return;
-          const len = Math.max(1, Math.round(eraEdit.len));
-          void patchEra(eraEdit.id, {
-            fromSlot: eraEdit.from,
-            toSlot: eraEdit.from + len - 1,
-          });
-          setEraEdit(null);
-        }}
-      >
-        {eraEdit && (
-          <div className="ol-erarange">
-            <div className="ol-erarange__row">
-              <span>第</span>
-              <InputNumber
-                min={1}
-                value={eraEdit.from + 1}
-                onChange={(value) =>
-                  setEraEdit({ ...eraEdit, from: Math.max(0, (value ?? 1) - 1) })
-                }
-              />
-              <span>格起，共</span>
-              <InputNumber
-                min={1}
-                value={eraEdit.len}
-                onChange={(value) =>
-                  setEraEdit({ ...eraEdit, len: Math.max(1, value ?? 1) })
-                }
-              />
-              <span>格</span>
-            </div>
-            {(() => {
-              // 段内的卡不能被框甩出去：给出该段实际需要的最短长度
-              const slots = events
-                .filter(
-                  (event) =>
-                    event.laneId !== null &&
-                    event.slot >= eraEdit.from &&
-                    event.slot <= eraEdit.from + Math.max(1, eraEdit.len) - 1,
-                )
-                .map((event) => event.slot);
-              if (slots.length === 0) return null;
-              const span = Math.max(...slots) - eraEdit.from + 1;
-              if (span <= Math.max(1, eraEdit.len)) return null;
-              return (
-                <div className="ol-erarange__hint">
-                  这段里已有卡片，最短 {span} 格（框不会把自己的事件甩到外面）
-                </div>
-              );
-            })()}
-          </div>
-        )}
-      </Modal>
+      <EraLengthModal
+        value={eraEdit}
+        onChange={setEraEdit}
+        onClose={() => setEraEdit(null)}
+      />
 
       {/* chip 拖拽幽灵：跟手的一枚浮卡（设计稿 .fcard.dragging）。
-          fixed 在 zoom 容器外不随画布缩放，用 transform 补上（left/top 不受
+          fixed 在缩放容器外不随画布缩放，用 transform 补上（left/top 不受
           transform 影响，跟随逻辑无需换算） */}
       {castGhost && (
         <div

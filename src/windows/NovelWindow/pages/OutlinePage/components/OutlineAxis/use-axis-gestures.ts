@@ -13,6 +13,7 @@ import type { OutlineCastDTO, OutlineEntityDTO } from "@/shared/types/electron";
 import { useOutlineStore } from "../../store/useOutlineStore";
 import { ENTITY_TYPE_COLOR } from "../EventCard/constants";
 import { V_SLOTS_TOP } from "./axis-geometry";
+import { toCanvasDelta, toCanvasPoint } from "./axis-scale";
 import { usePointerSession } from "./use-pointer-session";
 import type { EraEdge, EraPreview } from "./EraLayer";
 
@@ -67,11 +68,6 @@ export function useCardDragGesture(options: {
   useEffect(() => {
     if (!dragging) return undefined;
 
-    const toCanvasX = (clientX: number, rectLeft: number): number =>
-      (clientX - rectLeft) / zoom;
-    const toCanvasY = (clientY: number, rectTop: number): number =>
-      (clientY - rectTop) / zoom;
-
     // ghost 初始位置 = pointerdown 的视口坐标（只设一次，之后由 pointermove 直接改 DOM，
     // 不走 React 渲染，避免 target 更新时把它们重置回起点）。
     // 整卡跟手：按「指针相对卡左上角」的偏移定位，卡片不会在手指下跳动（设计稿
@@ -110,19 +106,20 @@ export function useCardDragGesture(options: {
         e.clientY <= rect.bottom;
       const target = inCanvas
         ? dir === "h"
-          ? state.hitTest(
-              toCanvasX(e.clientX, rect.left),
-              toCanvasY(e.clientY, rect.top),
-              0,
-              laneBands,
-            )
-          : state.hitTest(
-              toCanvasX(e.clientX, rect.left),
-              toCanvasY(e.clientY, rect.top),
-              V_SLOTS_TOP,
-              colBands,
-              rowPitch,
-            )
+          ? (() => {
+              const point = toCanvasPoint(e.clientX, e.clientY, rect, zoom);
+              return state.hitTest(point.x, point.y, 0, laneBands);
+            })()
+          : (() => {
+              const point = toCanvasPoint(e.clientX, e.clientY, rect, zoom);
+              return state.hitTest(
+                point.x,
+                point.y,
+                V_SLOTS_TOP,
+                colBands,
+                rowPitch,
+              );
+            })()
         : null;
       // 目标没变就不重复写 store（拖拽期间避免每帧无谓重渲染）
       const prev = state.drag.target;
@@ -245,9 +242,14 @@ export function useCastDragGesture(options: {
         }
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const rect = canvas.getBoundingClientRect();
-        const x = (up.clientX - rect.left) / zoom - 30;
-        const y = (up.clientY - rect.top) / zoom - 14;
+        const point = toCanvasPoint(
+          up.clientX,
+          up.clientY,
+          canvas.getBoundingClientRect(),
+          zoom,
+        );
+        const x = point.x - 30;
+        const y = point.y - 14;
         if (x < 0 || y < 0) return; // 拖出画布 = 取消，归属不变
         void setCastPosition(cast.eventId, cast.entityId, x, y);
       };
@@ -331,8 +333,12 @@ export function useEraResize(options: {
         const step = edge === "l" || edge === "r" ? STEP : rowPitch;
         const delta =
           edge === "l" || edge === "r"
-            ? Math.round((move.clientX - startX) / zoom / step)
-            : Math.round((move.clientY - startY) / zoom / step);
+            ? Math.round(
+                toCanvasDelta(move.clientX - startX, 0, zoom).x / step,
+              )
+            : Math.round(
+                toCanvasDelta(0, move.clientY - startY, zoom).y / step,
+              );
         if (delta !== 0) moved = true;
         let from = baseFrom;
         let to = baseTo;

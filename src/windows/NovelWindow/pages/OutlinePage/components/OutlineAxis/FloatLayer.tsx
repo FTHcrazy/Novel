@@ -10,6 +10,7 @@ import type { OutlineCastDTO, OutlineEntityDTO } from "@/shared/types/electron";
 import { freeLinkPath, type Box } from "@/shared/novel/outline";
 import { ENTITY_TYPE_COLOR } from "../EventCard/constants";
 import { useOutlineStore } from "../../store/useOutlineStore";
+import { toCanvasDelta } from "./axis-scale";
 import { usePointerSession } from "./use-pointer-session";
 
 /** 浮卡层：cardX/cardY 有值即画浮卡 + 实线牵回宿主事件（设计稿 v9.4） */
@@ -121,8 +122,11 @@ export default function FloatLayer({
         finish(false);
         return;
       }
-      const dx = (move.clientX - startX) / zoom;
-      const dy = (move.clientY - startY) / zoom;
+      const { x: dx, y: dy } = toCanvasDelta(
+        move.clientX - startX,
+        move.clientY - startY,
+        zoom,
+      );
       if (!moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
       if (!moved) setDraggingKey(keyOf(cast));
       moved = true;

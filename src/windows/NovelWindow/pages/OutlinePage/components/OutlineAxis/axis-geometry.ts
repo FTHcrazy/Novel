@@ -31,6 +31,11 @@ export const STRIP_H = 44;
 export const V_SLOTS_TOP = 92; // 纵向：列头 36 + 区域标签留白 56
 /** 纵向行槽内距（设计稿 .v-slot padding-top:12）：卡片不贴行槽上沿 */
 export const V_SLOT_PAD = 12;
+/** 纵向时间线 rail 宽度（与 index.scss 的 .ol-vrail width 同步）：
+ *  缩放占位层要按「rail + 间隙 + 列区」算画布自然宽，才能撑出滚动范围 */
+export const V_RAIL_W = 112;
+/** 纵向 rail 与首列之间的留白（与 index.scss 的 .ol-vwrap gap 同步） */
+export const V_RAIL_GAP = 48;
 
 /** 纵向列左缘兜底：列带缺失时退回常量列距（实际列位见组件内的 colX——
  *  列宽随堆叠深度自适应后，列左缘只能由渲染层算出的列带给出） */

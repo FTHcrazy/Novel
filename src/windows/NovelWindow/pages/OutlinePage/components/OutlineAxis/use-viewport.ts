@@ -1,29 +1,26 @@
 /**
  * 画布视口测量（虚拟化输入）
  *
- * 滚动容器是 `.ol-axis`（overflow:auto），画布内容通过 CSS `zoom` 缩放，
- * 因此 scrollLeft / clientWidth 都是**屏幕像素**，要除以 zoom 才回到画布
- * 自然坐标——几何常量（STEP / rowPitch）全部是自然坐标，混用会算错区间。
+ * 滚动容器是 `.ol-axis`（overflow:auto），画布通过 `transform: scale` 缩放，
+ * 因此 scrollLeft / clientWidth 都是**屏幕像素**，÷zoom 才回到画布自然坐标
+ * ——换算口径统一在 axis-scale.ts（评审 P2-18），这里只负责「何时重测」。
  *
  * 只在滚动位移超过阈值时才 setState：滚动事件本身每帧都来，但可见区间
  * 变化 8 列（约 2000px）才需要重算一次，避免滚动时每帧重渲染画布。
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  VIEWPORT_PAD_X,
+  VIEWPORT_PAD_Y,
+  toCanvasViewport,
+  type AxisViewport,
+} from "./axis-scale";
 
-export interface AxisViewport {
-  /** 视口左上角（画布自然坐标） */
-  x: number;
-  y: number;
-  /** 视口尺寸（画布自然坐标） */
-  w: number;
-  h: number;
-}
+export { VIEWPORT_PAD_X, VIEWPORT_PAD_Y };
+export type { AxisViewport };
 
 const EMPTY: AxisViewport = { x: 0, y: 0, w: 0, h: 0 };
 
-/** 内容原点相对滚动容器内边距的偏移（与 index.scss 的 .ol-axis padding 同步） */
-export const VIEWPORT_PAD_X = 20;
-export const VIEWPORT_PAD_Y = 16;
 /** 位移多少自然像素才重算区间（远小于 overscan 覆盖的宽度） */
 const STEP_THRESHOLD = 120;
 
@@ -40,15 +37,7 @@ export function useAxisViewport(
     const node = ref.current;
     if (!node) return undefined;
 
-    const read = (): AxisViewport => {
-      const safeZoom = zoom > 0 ? zoom : 1;
-      return {
-        x: (node.scrollLeft - VIEWPORT_PAD_X) / safeZoom,
-        y: (node.scrollTop - VIEWPORT_PAD_Y) / safeZoom,
-        w: node.clientWidth / safeZoom,
-        h: node.clientHeight / safeZoom,
-      };
-    };
+    const read = (): AxisViewport => toCanvasViewport(node, zoom);
 
     const flush = (): void => {
       frame.current = 0;
