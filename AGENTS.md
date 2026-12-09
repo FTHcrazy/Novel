@@ -537,7 +537,7 @@ Lottie：首选「哨兵色占位 → 运行时替换为 `--app-*` 并监听 `da
 
 ### 6.2.2 文件体量与拆分（强制）
 
-**行数上限**：单源文件 **≤1000 行**；从巨型文件拆出的领域文件 **≤600 行**。上限由守卫测试钉死（渲染进程：NovelPage 见 `novel-page-size-guard.test.ts`，MapWindow 见 `map-layer-guard.test.ts`；主进程：`electron/source-size-guard.test.ts` 规则式覆盖 `electron/` 与 `electron/handlers/` 全部源文件，历史巨型文件的既有体量以 `PINNED_CEILINGS` 钉死只降不升）：拆完一块就把对应数字改成新行数 —— **只许降、不许升**，为过测试而调高天花板等于拆掉闸门。有守卫覆盖的文件在超限前就要拆；新增大文件应同步登记进守卫清单。主进程 handler 按域拆分后，`novel-handlers.ts` / `novel-pack-handlers.ts` / `outline-handlers.ts` / `ai-handlers.ts` 只做**域注册汇聚**（外壳内禁止出现 `ipcMain.handle`，由 source-size-guard 断言），实现与 SQL 在同目录 `*-handlers-<域>.ts`。
+**行数上限**：单源文件 **≤1000 行**；从巨型文件拆出的领域文件 **≤600 行**。上限由守卫测试钉死（渲染进程：NovelPage 见 `novel-page-size-guard.test.ts`，MapWindow 见 `map-layer-guard.test.ts`；主进程：`electron/source-size-guard.test.ts` 规则式覆盖 `electron/` 与 `electron/handlers/` 全部源文件，历史巨型文件的既有体量以 `PINNED_CEILINGS` 钉死只降不升）：拆完一块就把对应数字改成新行数 —— **只许降、不许升**，为过测试而调高天花板等于拆掉闸门（文件个数另由**文件数预算** `FILE_BUDGETS` 约束，见拆分原则第 6 条）。有守卫覆盖的文件在超限前就要拆；新增大文件应同步登记进守卫清单。主进程 handler 按域拆分后，`novel-handlers.ts` / `novel-pack-handlers.ts` / `outline-handlers.ts` / `ai-handlers.ts` 只做**域注册汇聚**（外壳内禁止出现 `ipcMain.handle`，由 source-size-guard 断言），实现与 SQL 在同目录 `*-handlers-<域>.ts`。
 
 **拆分原则**（按顺序判）：
 
@@ -546,6 +546,7 @@ Lottie：首选「哨兵色占位 → 运行时替换为 `--app-*` 并监听 `da
 3. **派生与判定住在一起**：并发序号 / 跨章校验这类判据必须与它们保护的 state 同文件（如快照的 `snapshotSeqRef`），拆开任何一边判据都会失守。
 4. **视图态进 store，不走 props 链**：弹窗开关、抽屉互斥、tab 选中这类展示态归模块级 store（§6.2），相关组件自行订阅；父组件不集中读取再逐层透传，同一真相（如 `selectRightDrawer` 派生器）只允许一个产地。
 5. **组合层只接线**：`useXxxData` / `useXxxPage` 拆分后保留「组合 + return 形状不变」的契约，消费方零改动；反向断言（组合层不得出现域实现细节）随守卫补齐。
+6. **反向信号：什么时候该合回去**：拆出的文件若**少于 60 行且只有一个引用方**，先用一句话回答「它有独立的名字和独立的变更理由吗」。答不上来就合回引用方——`<60 行 + 单引用` 通常不是域，只是一段被切出来的代码。文件过大和碎成一堆小文件是同一枚硬币的两面：行数天花板只管「单个文件多大」，管不住「切成了多少个」，所以另设**文件数预算**（`FILE_BUDGETS`，`hooks/` 与 `handlers/novel/` 各一份，与行数天花板同为只降不升）。预算余量用完后必须靠合并解决，不许再上调数字。
 
 ### 6.3 IPC
 
@@ -613,6 +614,8 @@ if (!columns.some((col) => col.name === "sort")) {
 ### 6.6 单元测试
 
 **改功能前后必须跑该功能的单测**。技术栈 `vitest` + `@testing-library/react` + `jsdom`（`vitest.config.ts` / `vitest.setup.ts`）。
+
+> 单测只覆盖纯函数与 jsdom 渲染。**真实界面交互 / IPC / sqlite / 多窗口** 由 §6.10 的 E2E 承担，两者互补、不互相替代。
 
 **强制要求**：
 
@@ -722,6 +725,51 @@ pnpm test                                       # 全量（仅 B 类越界 / 交
 - 开关值是**编译期字面量**：改开关必须重新构建。业务代码只读 `FEATURES` / `FEATURE_MAP_WINDOW`，**禁止**在代码里写 `process.env` 运行时分支。
 - 恢复上线 = 去掉环境变量即可。**不要**为此再引一套版本 / 形态名机制（见 §2.1「根目录只留三个文件」与本文档开头「只有一个构建形态」）。
 - 守卫：`src/shared/feature-registry.test.ts`（注册表形状 / 求值语义 / 读取层不越权）、`electron/map/map-db-guard.test.ts`（注册段仍是启动段注册、且与 `map-window-open` 共用同一个开关）。
+
+---
+
+### 6.10 E2E 场景回归（真实进程）
+
+`vitest` 全线跑 jsdom，**从不启动 Electron 运行时**（`vitest.config.ts` 只收「不 import electron 的测试」）。因此真实 preload / IPC / better-sqlite3 / 多窗口联动 / 拖拽 / 虚拟列表 / 关窗守卫 一律是盲区。补这一层用 **Playwright 的 `_electron`**：真主进程 + 真库 + 真渲染层。
+
+```bash
+pnpm build                  # 前提：E2E 跑 dist 产物，不跑 dev server（HMR 会抖）
+pnpm e2e:smoke              # @smoke：改完必跑，约 7s
+pnpm e2e                    # 全部场景
+pnpm e2e:report             # 打开 HTML 报告
+pnpm typecheck:e2e          # e2e/ 独立 tsconfig（不进 tsc -b）
+```
+
+**目录是铁律 10 的唯一例外**：E2E 天然对应「多条源码 + 整个应用」，不属于单文件同级测试。全部 E2E 只放 `e2e/`（`fixtures/` / `specs/` / `scenarios.ts`），**不得**再出现 `tests/`、`guards/`、`__e2e__/` 等第二个平行目录。
+
+**AI 写功能回归的固定动作**（替代「猜一个文件」与「反正全量」）：
+
+1. `git diff --stat` → 判定改的是哪个业务面；
+2. 查 `e2e/scenarios.ts` 的 `SCENARIOS` 取该面登记的 spec，只跑这几条；
+3. 该面在表里**没有**登记 → 属于回归面缺口：要么补 spec 并登记，要么在交付说明里明写「该面无 E2E 覆盖」。**不许当成已覆盖。**
+4. 表里只登记能真跑通的用例；计划中的写 `PLANNED_SCENARIOS`。
+
+**选择器契约**：只允许 `getByRole` / `getByTestId` / `getByPlaceholder`。**禁止** `.ant-*`、`nth-child`、`text=` 定位（antd 内部结构与样式重构会静默改变它们）。
+
+**启动夹具已解决的七个坑**（`e2e/fixtures/electron-app.ts`，别绕过它自己写 launch）：
+
+| 坑 | 处理 |
+|---|---|
+| 真实用户数据被污染 | 每 spec 一个 `mkdtemp` 目录走 `--user-data-dir`，启动后回读 `app.getPath('userData')` 校验，不一致立即中止 |
+| 登录门窗 5s 定时器 | 预置 `auth.db` 的 `user` 行即可免登录（`getCachedUser()` 只读这一行，不需要测试后门） |
+| 本机注入 `ELECTRON_RUN_AS_NODE=1` | 会让 Electron 退化成纯 Node（`app.whenReady` 不是函数），launch 前必须剔除；同时剔除 `NODE_OPTIONS` 与 `VITE_DEV_SERVER_URL` |
+| 首启引导遮罩挡住一切点击 | `NovelGuideTour` 的 antd Tour 遮罩是一层 `pointer-events: auto` 的 SVG rect，元素「可见但点不动」，点击会重试到 30s 超时；且引导卡片无关闭按钮（唯一出口是连点 6 次「下一步」）。夹具在**启动前**把 `novel_config` 的引导状态直接写进 `novel.db`（`seedNovelConfig`），主窗口挂载即读到 done。**不要**改成启动后用 IPC 写 —— 主进程会 `createLoginWindow` + `ensurePrimaryWindow` 同时预创建主窗口，抢时序必有一半用例失败（实测 1/4 flaky） |
+| 无人值守会话里 rAF 只有 ~0.3fps | GPU 合成路径不出帧 → Playwright「连续两帧稳定」判定每次动作多等 7–14s（一条 5 步旅程 40s，与业务无关）。默认加 `--disable-gpu` 回到 60fps；需要真 GPU 的用例传 `software: false` |
+| 收尾退不干净 | 主窗口关闭是「隐藏到托盘」+ 关窗守卫 + `will-quit` 自动备份；夹具用 `app.exit(0)` |
+| 系统文件对话框点不到 | `novel-backup-export` / `novel-backup-pick` 弹的是 **原生** 对话框（不在 Chromium 里），Playwright 既看不到也点不到。用夹具的 `stubFileDialogs(app, { savePath, openPath })` 在主进程替换 `dialog.showSaveDialog` / `showOpenDialog`：同一单例对象，handler 的 `.zip` 补全与「只认刚选出的那个包」对账全部照常执行。**别**改成给备份通道加测试开关 |
+
+另有一处动效处理：夹具对所有窗口 `emulateMedia({ reducedMotion: "reduce" })` 并注入 `animation/transition-duration: 0.01ms`。**必须用 `0.01ms` 而不是 `none`** —— antd 的 CSSMotion 靠 `transitionend` 卸载，写 `none` 会让 Modal 关不掉、遮罩一直拦点击（本项目 `motion.scss` 的 `reduced-motion` mixin 也是这个写法）。
+
+**取证约定**：配置里的 reporter 固定写 `e2e/.artifacts/last-run.json`（失败用例 + 错误栈 + 附件路径，AI 直接读，不用翻 HTML）。但 **命令行传 `--reporter=line` 会覆盖整个 reporter 配置**，JSON 不会更新 —— 排查时若发现文件时间戳停在更早，先确认自己是不是用了这个参数，别拿旧报告下结论。
+
+**新断言要过一次「变异验证」**：断言写出来就绿，不代表它有牙。落地一条旅程后，人为把被测的那行关键实现改坏（或停用），确认旅程**真的会红**、且红在预期的断言上，再改回来。备份旅程就是这么验的：停掉 `PRAGMA wal_checkpoint(TRUNCATE)` 后，恢复出来的库**一部作品都没有**（整场会话的写入还压在 WAL 里）——「少了最后几章」这个只存在于注释里的风险，从此有测试盯着。
+
+**已知约束**：`app.requestSingleInstanceLock()` 按 user-data 目录加锁 → 配置固定 `workers: 1`（并行需按域拆独立 user-data 并实测稳定性）；Electron 无真无头，CI 需 Windows runner 或 Linux + `xvfb-run`；Playwright 的 `video` 选项对 Electron 无效，现场取证靠 `trace` + 失败截图 + 失败时保留的 user-data 目录。
 
 ---
 

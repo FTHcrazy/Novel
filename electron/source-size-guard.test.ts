@@ -33,6 +33,20 @@ const PINNED_CEILINGS: Record<string, number> = {
   "electron/handlers/novel/novel-setting-shared.ts": 844,
 };
 
+/**
+ * 文件数预算（碎片化上限，只降不升）。
+ *
+ * `FILE_LIMIT` / `DOMAIN_LIMIT` 只管「单个文件多大」，管不住「切成了多少个文件」：
+ * 按行数机械切分能让所有行数断言全绿，而目录里堆满六十行的小文件。
+ * 这里对拆分热点目录单独设预算，与渲染侧 `novel-page-size-guard` 同构。
+ *
+ * 预算 = 拆分完成时的实际数量 + 3。**余量用完靠合并解决，不许上调。**
+ */
+const FILE_BUDGETS: Record<string, number> = {
+  // 31 个（novel 域按业务拆完后的实际数量），预算 34
+  "electron/handlers/novel": 34,
+};
+
 const GUARD_DIRS = [
   "electron",
   "electron/core",
@@ -84,6 +98,22 @@ describe("主进程源文件体量守卫（P2-14）", () => {
       offenders.map((file) => `${file}: ${lineCount(file)} 行`),
       "超过 600 行的领域文件：继续按子域拆分",
     ).toEqual([]);
+  });
+
+  it("拆分热点目录的文件数不超过预算（防止碎成一堆小文件）", () => {
+    for (const [dir, budget] of Object.entries(FILE_BUDGETS)) {
+      const actual = listSources(dir).length;
+      // 先自检：目录改名或过滤规则失效时会统计成 0，这条断言就形同虚设
+      expect(actual, `${dir} 未统计到任何源文件：目录或过滤规则可能已失效`).toBeGreaterThan(
+        0,
+      );
+      expect(
+        actual,
+        `${dir} 已有 ${actual} 个源文件（预算 ${budget}）：` +
+          "优先合并回唯一的引用方，而不是继续新增文件。" +
+          "确属新业务域时可以上调预算，但要在提交说明里写清理由",
+      ).toBeLessThanOrEqual(budget);
+    }
   });
 
   it("四个注册外壳仍然只做注册汇聚（不再堆 handler 实现）", () => {

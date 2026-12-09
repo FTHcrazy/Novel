@@ -149,8 +149,9 @@ describe("主角名：三个同步场景都有链路", () => {
   });
 
   it("场景③反向：行囊改名 → 右侧要素栏跟进（按 entityId，不按名字猜）", () => {
+    // P2-11 第四刀：跨窗口订阅从 useNovelData 搬进 useNovelBundleSync，落点随代码走
     const novelData = read(
-      "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelData.ts",
+      "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelBundleSync.ts",
     );
     // 右侧也订阅了该事件（行囊改名时要把本地 bundle 里那条要素改名；
     // P3-2 后订阅样板收口到 subscribeDualChannel）

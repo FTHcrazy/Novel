@@ -1249,7 +1249,10 @@ export default function EditorPane({
         data-tour-target="editor-body"
       >
         <div className="nv-editor__paper">
-          <div ref={hostRef} className="nv-editor__host" />
+          {/* data-testid：E2E 回归锚点（AGENTS §6.10 选择器契约）。
+              CodeMirror 在内部生成 .cm-content[contenteditable]，挂在这里
+              可让用例「只依赖应用自有节点 + 标准属性」，不锚 CodeMirror 的内部类名。 */}
+          <div ref={hostRef} className="nv-editor__host" data-testid="editor-host" />
         </div>
       </div>
       {!chapter && (

@@ -354,7 +354,11 @@ export default function NovelTopBar({
           </Button>
         </Tooltip>
       ) : (
-        <div className={`nv-topbar__save nv-topbar__save--${saveState}`}>
+        <div
+          className={`nv-topbar__save nv-topbar__save--${saveState}`}
+          data-testid="editor-save-state"
+          data-save-state={saveState}
+        >
           <span className="nv-topbar__save-dot" />
           <span>
             {saveState === "saved" && lastSavedAt

@@ -31,14 +31,17 @@ const SHARED = readText("electron/handlers/novel/novel-setting-shared.ts");
 const PRELOAD = readText("electron/preload.ts");
 const MAIN = readText("electron/main.ts");
 /**
- * 书窗口编辑器数据层（1.45.1 P0-1）：引用实时同步的**订阅侧**落点。
+ * 书窗口数据层的**订阅侧**落点（1.45.1 P0-1）。
  *
  * ⚠️ 只订阅不刷新（或反过来）都是静默失效：主进程镜像行是对的、书窗口内存快照
  * 是旧的，界面显示旧值且零报错。渲染层这条链路没法用 node 跑起来（要 BrowserWindow
  * 与真实 IPC），所以按本仓「源码路径断言型守卫」的先例钉住落点。
+ *
+ * P2-11 第四刀：七条跨窗口订阅通道整块搬进 `useNovelBundleSync`，落点随代码一起走
+ * —— 这里钉的是「书窗口有人在听」，不是「某个具体文件里有人在听」。
  */
 const NOVEL_PAGE_DATA = readText(
-  "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelData.ts",
+  "src/windows/NovelWindow/pages/NovelPage/hooks/useNovelBundleSync.ts",
 );
 
 /** 去掉注释再匹配：说明文字里会引用被检查的写法，不该算命中 */

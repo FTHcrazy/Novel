@@ -27,7 +27,12 @@
     "check:deps": "node scripts/fix-pnpm-links.mjs --check",
     "analyze:asar": "node scripts/analyze-asar.mjs",
     "count:sprites": "node scripts/count-map-sprites.mjs",
-    "postinstall": "node scripts/fix-pnpm-links.mjs --check --warn-only && node scripts/ensure-electron.mjs --timeout-ms=600000"
+    "postinstall": "node scripts/fix-pnpm-links.mjs --check --warn-only && node scripts/ensure-electron.mjs --timeout-ms=600000",
+    "e2e": "playwright test",
+    "e2e:smoke": "playwright test --grep @smoke",
+    "e2e:report": "playwright show-report e2e/.artifacts/html",
+    "e2e:build": "pnpm build",
+    "typecheck:e2e": "tsc -p e2e/tsconfig.json"
   },
   "packageManager": "pnpm@11.25.0",
   "dependencies": {
@@ -47,6 +52,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@electron/asar": "^3.4.1",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@types/better-sqlite3": "^7.6.13",
