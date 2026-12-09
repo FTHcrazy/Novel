@@ -173,29 +173,53 @@ function flushPendingInbox(): void {
   pendingInbox.push(...remaining)
 }
 
-let drainedPending = false
+/** 一次 drain 在飞时不再重复发（重复请求合并；队列「取走即清」，重复拉只会拿到空数组） */
+let drainInFlight = false
 
-/** 向主进程取本窗口的待投递消息（装载完成后拉一次） */
+/** 当前文档是不是「一次性文档」（新建窗口时的 about:blank） */
+function isTransientDocument(): boolean {
+  const location = (globalThis as { location?: { protocol?: string; href?: string } }).location
+  if (!location) return false
+  return location.protocol === 'about:' || location.href === 'about:blank'
+}
+
+/**
+ * 向主进程取本窗口的待投递消息。
+ *
+ * 什么时候调：
+ * - preload 执行时（真正装载的文档）一次；
+ * - 文档 `load` 后再补一次（首次可能主进程还没登记这个窗口，回 null）；
+ * - 渲染层在「等不到上下文」时主动再要一次（`windowAPI.requestPending`）。
+ *
+ * ⚠️ **一次性文档里不许拉**：新建窗口先跑一版 about:blank，preload 在那儿也会
+ * 执行。那一版请求能把队列取走，但回包随文档销毁一起丢失 —— 真正装载后的那次
+ * drain 只能拿到空数组，跳转消息就这么被吞了（关系图首开停在「等待作品上下文」
+ * 的根因）。主进程侧也挡了一道（只认真实文档），两层都不许拆。
+ */
 function requestPendingMessages(): void {
-  if (drainedPending) return
+  if (drainInFlight) return
+  if (isTransientDocument()) return
+  drainInFlight = true
   void trackedInvoke('window-pending-drain')
-    .then((raw) => {
-      // null = 主进程还不认识这个窗口（注册晚于 preload 执行）：等 load 再试，
-      // 不能把「没拉到」当成「没有待投递消息」—— 那会把关系图那条跳转静默吞掉
-      if (raw === null) return
-      drainedPending = true
-      if (!Array.isArray(raw)) return
-      for (const item of raw) {
-        if (!item || typeof item !== 'object') continue
-        const { event, data } = item as { event?: unknown; data?: unknown }
-        if (typeof event !== 'string' || event.length === 0) continue
-        pendingInbox.push({ event, data })
-      }
-      flushPendingInbox()
-    })
-    .catch(() => {
-      // 拉不到当作没有待投递消息：一次导航失败不该拖住整个窗口
-    })
+    .then(
+      (raw) => {
+        drainInFlight = false
+        // null / 非数组 = 主进程还不认识这个窗口（注册晚于 preload 执行）：
+        // 不能把「没拉到」当成「没有待投递消息」，留给 load / 渲染层的下一次请求
+        if (!Array.isArray(raw)) return
+        for (const item of raw) {
+          if (!item || typeof item !== 'object') continue
+          const { event, data } = item as { event?: unknown; data?: unknown }
+          if (typeof event !== 'string' || event.length === 0) continue
+          pendingInbox.push({ event, data })
+        }
+        flushPendingInbox()
+      },
+      () => {
+        // 拉不到当作没有待投递消息：一次导航失败不该拖住整个窗口
+        drainInFlight = false
+      },
+    )
 }
 
 requestPendingMessages()
@@ -801,6 +825,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }
       // 兜底：监听器不是由 windowAPI.on 注册的（其它模块 ipcRenderer.on 直通），按引用删
       ipcRenderer.removeListener(event, handler)
+    },
+    /**
+     * 再向主进程要一次待投递消息（自愈入口）。
+     *
+     * 为什么需要：装载早期的一次拉取可能因为「回包随文档销毁丢失」而白跑，
+     * 那时队列还在主进程里、渲染层却永远收不到。等不到上下文的一方（目前是
+     * 关系图窗口）挂载后主动要一次即可补上，不需要用户「再点一次入口」。
+     */
+    requestPending: () => {
+      requestPendingMessages()
     },
     // ── 关闭守卫（electron/core/window/close-guard.ts）──
     // 有未保存改动时武装本窗口；主进程在真要销毁前会发 `window-close-request`

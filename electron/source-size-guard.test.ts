@@ -21,13 +21,16 @@ const DOMAIN_LIMIT = 600;
 
 /**
  * 既有巨型文件的体量天花板（只降不升）：
- * - main.ts（1721）：窗口生命周期 / 托盘 / 协议 / 单实例锁的启动序列，
+ * - main.ts（1694）：窗口生命周期 / 托盘 / 协议 / 单实例锁的启动序列，
  *   拆分风险高，先钉住不让它继续涨，后续单独排期拆分。
+ *
+ * 最近一次下调：出队通道 `window-pending-drain` 拆进
+ * `core/window/window-pending-drain.ts`（1722 → 1694）。
  */
 const PINNED_CEILINGS: Record<string, number> = {
   // 统一使用正斜杠键（下方 allSources 会把路径分隔符归一成 /）；
   // 口径为 split("\n") 计数（= wc -l +1，与 novel-page-size-guard 同口径）
-  "electron/main.ts": 1722,
+  "electron/main.ts": 1694,
   "electron/handlers/novel/novel-setting-handlers.ts": 895,
   "electron/handlers/novel/novel-global-setting-handlers.ts": 734,
   "electron/handlers/novel/novel-setting-shared.ts": 844,

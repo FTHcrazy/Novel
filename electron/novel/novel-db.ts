@@ -74,9 +74,11 @@ function initializeNovelDb(database: Database.Database): void {
     -- 的时间戳（ms）。删除只打标记、不动子表，恢复就是把这一列清空 ——
     -- 卷章正文 / 要素 / 设定 / 行囊全都还在原处，不需要任何重建逻辑。
     --
-    -- 卷与章同样带这一列（2.4.0 起）。**删卷时卷与其内章节打同一个时间戳**，
-    -- 这个相同值就是「同一批」的判据（见 novel-safety-handlers 的恢复逻辑）：
-    -- 恢复卷只带回这一批，删卷之前单独删掉的章节仍留在回收站里，各归各的。
+    -- 卷与章同样带这一列（2.4.0 起），另加 deleted_batch（同批判据重构）：
+    -- **同批判据只看 deleted_batch**，不看时间戳。删卷时用同一个批号给卷与其内
+    -- 章节打标，恢复卷只带回这一批，删卷之前单独删掉的章节仍留在回收站里各归各的。
+    -- 旧实现拿 deleted_at 相等当批号，而两次 IPC 连续调用极易落在同一毫秒
+    -- （脚本 / 批处理），届时「先单独删的章」会被当成「随卷删的」吞掉。
     CREATE TABLE IF NOT EXISTS novel_works (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -99,7 +101,10 @@ function initializeNovelDb(database: Database.Database): void {
       work_id TEXT NOT NULL,
       name TEXT NOT NULL DEFAULT '未命名卷',
       sort INTEGER NOT NULL DEFAULT 1,
-      deleted_at INTEGER
+      deleted_at INTEGER,
+      -- 删除批次号：一次删除动作生成一个 id，卷与其内章节共用同一个
+      -- 值。回收站的「卷条目带哪些章」「恢复卷带回哪些章」全靠它判定。
+      deleted_batch TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_novel_volumes_work ON novel_volumes(work_id, sort);
     CREATE TABLE IF NOT EXISTS novel_chapters (
@@ -113,7 +118,9 @@ function initializeNovelDb(database: Database.Database): void {
       sort INTEGER NOT NULL DEFAULT 1,
       outline_note TEXT,
       updated_at INTEGER NOT NULL,
-      deleted_at INTEGER
+      deleted_at INTEGER,
+      -- 删除批次号：单章删除自成一批；随卷删除时与卷共用同一个值。
+      deleted_batch TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_novel_chapters_work
       ON novel_chapters(work_id, volume_id, sort);
@@ -653,12 +660,27 @@ function initializeNovelDb(database: Database.Database): void {
   `);
 
   // 2.4.0 回收站扩展到卷 / 章：同样只补可空时间戳列，老数据全部视为在架。
+  // 同批判据重构时再加 deleted_batch（时间戳不再是批号）。
   // ⚠️ 必须逐表 pragma 探测再 ALTER —— `CREATE TABLE IF NOT EXISTS` 对**已存在**
   // 的表是空操作，光改建表语句不会给老库补列（表现为查 deleted_at 直接报错）。
   for (const table of ["novel_volumes", "novel_chapters"]) {
     const columns = database.pragma(`table_info(${table})`) as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "deleted_at")) {
       database.exec(`ALTER TABLE ${table} ADD COLUMN deleted_at INTEGER`);
+    }
+    if (!columns.some((column) => column.name === "deleted_batch")) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN deleted_batch TEXT`);
+      /*
+       * 老数据回填：2.4.0 的批号就是 deleted_at 本身，所以用时间戳拼一个批号，
+       * 升级前后**同一条回收站条目的分组结果完全一致**（同毫秒删的仍算同批）。
+       * 不回填的话老库里已删的卷会「没有批号」，它的章节既不在卷条目里、也不在
+       * 单章条目里 —— 回收站里直接消失一批可恢复的数据。
+       */
+      database.exec(
+        `UPDATE ${table}
+            SET deleted_batch = 'legacy-' || deleted_at
+          WHERE deleted_at IS NOT NULL AND deleted_batch IS NULL`,
+      );
     }
     database.exec(
       `CREATE INDEX IF NOT EXISTS idx_${table}_deleted ON ${table}(deleted_at)`,

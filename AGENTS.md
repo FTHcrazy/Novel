@@ -751,7 +751,7 @@ pnpm typecheck:e2e          # e2e/ 独立 tsconfig（不进 tsc -b）
 
 **选择器契约**：只允许 `getByRole` / `getByTestId` / `getByPlaceholder`。**禁止** `.ant-*`、`nth-child`、`text=` 定位（antd 内部结构与样式重构会静默改变它们）。
 
-**启动夹具已解决的七个坑**（`e2e/fixtures/electron-app.ts`，别绕过它自己写 launch）：
+**启动夹具已解决的十一个坑**（`e2e/fixtures/electron-app.ts`，别绕过它自己写 launch）：
 
 | 坑 | 处理 |
 |---|---|
@@ -762,6 +762,10 @@ pnpm typecheck:e2e          # e2e/ 独立 tsconfig（不进 tsc -b）
 | 无人值守会话里 rAF 只有 ~0.3fps | GPU 合成路径不出帧 → Playwright「连续两帧稳定」判定每次动作多等 7–14s（一条 5 步旅程 40s，与业务无关）。默认加 `--disable-gpu` 回到 60fps；需要真 GPU 的用例传 `software: false` |
 | 收尾退不干净 | 主窗口关闭是「隐藏到托盘」+ 关窗守卫 + `will-quit` 自动备份；夹具用 `app.exit(0)` |
 | 系统文件对话框点不到 | `novel-backup-export` / `novel-backup-pick` 弹的是 **原生** 对话框（不在 Chromium 里），Playwright 既看不到也点不到。用夹具的 `stubFileDialogs(app, { savePath, openPath })` 在主进程替换 `dialog.showSaveDialog` / `showOpenDialog`：同一单例对象，handler 的 `.zip` 补全与「只认刚选出的那个包」对账全部照常执行。**别**改成给备份通道加测试开关 |
+| 空作品时右栏点不动 | 没有当前章节时编辑器铺着 `nv-editor__veil`（渲染条件就是 `!chapter`），它盖住 `.nv-page__stage` 整片区域，点「工具」会被判定为「被 `<div class="nv-editor__veil">` 拦截」。建书后必须先点「写下第一章」把遮罩撤掉 |
+| 右栏面板默认折叠 | `.nv-panel.is-collapsed` 宽度为 0，header 里的按钮还在 DOM 里但被编辑器标题压住，点击永远超时。面板头入口（工具 / 要素 / 收起）用之前先点 `title="展开面板"` 的按钮 |
+| 关系图窗口首开拿不到上下文（已修，留作教训） | 新建窗口先跑一版 **about:blank**，preload 在那一版里也会执行一次：它把待投递队列取走了，而回包随文档销毁一起丢失，真正装载 `app://` 文档后的那次 drain 只能拿到空数组 → 界面永远停在「正在等待作品上下文…」。现在三层兜住：主进程只回答真实文档的 drain（`getURL()` 空 / `about:` 时**不取队列**）、preload 在一次性文档里不拉、渲染层挂载后 `windowAPI.requestPending()` 再要一次。**别再让 preload 在文档还没确定时就去取队列** |
+| 造的要素主窗口看不见 | `novel-entity-save` **不广播**要素变更（它是编辑器内的单次落库）。更要紧的是编辑器**常驻挂载**：「返回书架 → 再打开同一本书」不会重拉 bundle（这正是恢复流程必须广播 `novel-data-replaced` 的原因）。要验证主窗口侧的要素/关联计数，只能整体 `novel.reload()` 后重新进书 |
 
 另有一处动效处理：夹具对所有窗口 `emulateMedia({ reducedMotion: "reduce" })` 并注入 `animation/transition-duration: 0.01ms`。**必须用 `0.01ms` 而不是 `none`** —— antd 的 CSSMotion 靠 `transitionend` 卸载，写 `none` 会让 Modal 关不掉、遮罩一直拦点击（本项目 `motion.scss` 的 `reduced-motion` mixin 也是这个写法）。
 

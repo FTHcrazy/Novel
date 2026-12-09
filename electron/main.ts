@@ -20,11 +20,8 @@ import {
 } from "./core/window/close-guard";
 import { serveAppProtocolAsset } from "./core/app-protocol-cache";
 import { windowManager } from "./core/window/windowManager";
-import {
-  pushPendingMessage,
-  takePendingMessages,
-  type PendingWindowMessage,
-} from "./core/window/window-pending";
+import { pushPendingMessage } from "./core/window/window-pending";
+import { registerWindowPendingDrainHandler } from "./core/window/window-pending-drain";
 import {
   readWindowSendOptions,
   type WindowSendOptions,
@@ -1314,26 +1311,9 @@ app.whenReady().then(() => {
     },
   );
 
-  // 新窗口装载后自取待投递消息（preload 调用；取走即清，重开窗口不会又弹上次的卡）
-  // 返回 null = 主进程还不认识这个窗口（注册晚于 preload 执行），preload 会等 load 再试
-  ipcMain.handle(
-    "window-pending-drain",
-    (event): PendingWindowMessage[] | null => {
-      const sender = BrowserWindow.fromWebContents(event.sender);
-      const name = sender ? windowManager.getNameOf(sender) : undefined;
-      if (!name) return null;
-      const list = takePendingMessages(name);
-      if (list.length > 0) {
-        log(
-          "info",
-          "main",
-          "window",
-          `${name} 窗口补投 ${list.length} 条待处理消息`,
-        );
-      }
-      return list;
-    },
-  );
+  // 新窗口装载后自取待投递消息（preload 调用；取走即清，重开窗口不会又弹上次的卡）。
+  // 「一次性文档不取队列」这条判据在 core/window/window-pending-drain.ts（含事故注释）。
+  registerWindowPendingDrainHandler();
 
   // 注册协议处理器，将 app:// 请求映射到本地文件
   // 必须异步：每个 bundle / CSS / 字体都是一次 1~5MB 的读盘，同步读会把

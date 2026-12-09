@@ -21,6 +21,8 @@ const read = (relative: string): string =>
 
 const MAIN = read("electron/main.ts");
 const PRELOAD = read("electron/preload.ts");
+// 出队通道在 P2-14 拆分后落在 core/window（main.ts 只留注册调用，见体量守卫）
+const DRAIN = read("electron/core/window/window-pending-drain.ts");
 const RELATION_SERVICE = read("src/windows/RelationWindow/services/relation-service.ts");
 const NOVEL_APP = read("src/windows/NovelWindow/App.tsx");
 const NOVEL_PAGE = read("src/windows/NovelWindow/pages/NovelPage/NovelPage.tsx");
@@ -32,7 +34,7 @@ describe("主进程：window-send-to 统一承接「送不到就排队 / 先拉�
   it("窗口不在且 create → 先入队再拉起", () => {
     const start = MAIN.indexOf('"window-send-to"');
     expect(start, "main.ts 里找不到 window-send-to").toBeGreaterThan(-1);
-    const body = MAIN.slice(start, MAIN.indexOf("window-pending-drain", start));
+    const body = MAIN.slice(start, MAIN.indexOf("registerWindowPendingDrainHandler", start));
     expect(body).toContain("pushPendingMessage(target");
     expect(body).toContain("canCreateWindow(target)");
     expect(body).toContain("createWindowFor(target)");
@@ -53,11 +55,27 @@ describe("主进程：window-send-to 统一承接「送不到就排队 / 先拉�
   it("待投递消息由窗口自己 drain；窗口还没注册时返回 null（让 preload 重试）", () => {
     // 只认频道名：`ipcMain.handle(` 与频道名之间的换行 / 缩进随格式化变动，
     // 断死 `ipcMain.handle("xxx"` 这一整行会在纯排版调整时假红
-    const start = MAIN.indexOf('"window-pending-drain"');
-    expect(start).toBeGreaterThan(-1);
-    const body = MAIN.slice(start, start + 800);
+    const start = DRAIN.indexOf('"window-pending-drain"');
+    expect(start, "拆出去之后 main.ts 必须调用注册函数").toBeGreaterThan(-1);
+    expect(MAIN).toContain("registerWindowPendingDrainHandler();");
+    const body = DRAIN.slice(start);
     expect(body).toContain("takePendingMessages(name)");
     expect(body).toContain("return null");
+  });
+
+  it("一次性文档（about:blank）的 drain 不取队列：取走 = 消息随文档销毁丢失", () => {
+    // 2026-12-09 关系图首开缺陷：新窗口先跑一版 about:blank，preload 在那里也执行，
+    // 它把队列取走了，回包随文档销毁丢失 → 真文档那次 drain 只能拿到空数组。
+    // 两侧各堵一道：主进程认 URL，preload 认 location。
+    const start = DRAIN.indexOf('"window-pending-drain"');
+    const body = DRAIN.slice(start);
+    expect(body).toContain("isTransientDocumentUrl(url)");
+    // 顺序：先判文档、再取队列（反了就等于白判）
+    expect(body.indexOf('startsWith("about:")')).toBeLessThan(
+      body.indexOf("takePendingMessages(name)"),
+    );
+    expect(PRELOAD).toContain("isTransientDocument");
+    expect(PRELOAD).toContain("location.protocol === 'about:'");
   });
 
   it("专属跳转通道已删除（消息类型不再需要主进程记名字）", () => {
@@ -99,10 +117,13 @@ describe("preload：收件箱 + 监听注册时补投", () => {
     expect(body).toContain("flushPendingInbox()");
   });
 
-  it("drain 在 load 后重试一次（首次可能早于窗口注册）", () => {
-    expect(PRELOAD).toContain("drainedPending");
+  it("drain 可以重试：load 后一次 + 渲染层主动要一次（首次可能早于窗口注册或回包丢失）", () => {
     expect(PRELOAD).toContain("'window-pending-drain'");
-    expect(PRELOAD).toContain("if (raw === null) return");
+    expect(PRELOAD).toContain("host.addEventListener?.('load', requestPendingMessages)");
+    // 渲染层的自愈入口（关系图窗口挂载后补拉）
+    expect(PRELOAD).toContain("requestPending: () => {");
+    // 拉到 null 不许当成「没有消息」标记成已完成，否则再也不会重试
+    expect(PRELOAD).not.toContain("drainedPending");
   });
 });
 

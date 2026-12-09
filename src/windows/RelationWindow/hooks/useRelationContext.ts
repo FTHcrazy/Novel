@@ -60,6 +60,19 @@ export function useRelationContext(): RelationWindowContext & {
 
     api.on("relation-window-context", handleContext);
     api.on("novel-work-changed", handleContext);
+    /*
+     * 挂载后主动再要一次待投递消息。
+     *
+     * 为什么需要：窗口装载早期的拉取可能白跑（一次性文档的回包丢失，见
+     * `electron/preload.ts` 的 `requestPendingMessages`）。那时的消息还留在主进程
+     * 队列里，这里补一次请求就能拿到，不必让用户「再点一次入口」——
+     * 「正在等待作品上下文…」是个没有出口的状态，任何能自愈的机会都要抓住。
+     * 重复拉取无害：队列取走即清，重复请求只会拿到空数组。
+     *
+     * 可选调用（`?.`）：热重启时窗口里可能还跑着旧版 preload（没有这个方法），
+     * 那种情况下少一次自愈，但不该抛错。
+     */
+    api.requestPending?.();
     return () => {
       api.off("relation-window-context", handleContext);
       api.off("novel-work-changed", handleContext);

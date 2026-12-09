@@ -1556,6 +1556,13 @@ export interface ElectronAPI {
     ) => Promise<{ delivered: boolean; queued: boolean }>
     on: (event: string, handler: (...args: unknown[]) => void) => void
     off: (event: string, handler: (...args: unknown[]) => void) => void
+    /**
+     * 再向主进程要一次本窗口的待投递消息（自愈入口）。
+     *
+     * 装载早期那次拉取可能白跑（回包随一次性文档销毁丢失）：等不到消息的一方
+     * 挂载后主动要一次即可补上，不必让用户「再点一次入口」。
+     */
+    requestPending: () => void
     /** 关闭守卫：有未保存改动时武装本窗口（`electron/core/window/close-guard.ts`） */
     setCloseGuard: (enabled: boolean) => void
     /** 答复主进程的关闭询问（true = 放行，可以关闭 / 退出） */

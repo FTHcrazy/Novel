@@ -6,7 +6,7 @@
  */
 
 import type { NovelVolumeRow, NovelChapterRow, NovelWorkDto } from "./novel-handlers-shared";
-import { normalizeGenre, COVER_MAX_WIDTH, COVER_JPEG_QUALITY, PACK_CHILD_TABLES, PACK_WORK_TABLES, toChapterDto, runInChunks, broadcastTrashChanged } from "./novel-handlers-shared";
+import { normalizeGenre, COVER_MAX_WIDTH, COVER_JPEG_QUALITY, PACK_CHILD_TABLES, PACK_WORK_TABLES, toChapterDto, runInChunks, broadcastTrashChanged, createId } from "./novel-handlers-shared";
 import { ipcMain, dialog, nativeImage } from "electron";
 import { novelAll as dbAll, novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { log } from "../../core/logger";
@@ -321,8 +321,12 @@ export function registerNovelWorkHandlers(): void {
   /*
    * 删除章节 = 移入回收站（软删除，2.4.0）。
    *
-   * 只打 deleted_at 标记：正文 / 历史快照 / 大纲条目全都留在原处，恢复就是
-   * 把这一列清空，不需要任何重建。物理销毁走 `novel-chapter-purge`。
+   * 只打 deleted_at / deleted_batch 标记：正文 / 历史快照 / 大纲条目全都留在
+   * 原处，恢复就是把标记清空，不需要任何重建。物理销毁走 `novel-chapter-purge`。
+   *
+   * ⚠️ 批号用独立 id，不用时间戳：单章删除自成一批，但「先单独删这章、
+   * 紧接着删整卷」在脚本里常常落在同一毫秒 —— 那一刻它会被当成「随卷删的」，
+   * 回收站里少一条本该单列的条目、恢复卷时又被顺手复活。
    *
    * ⚠️ 快照这里**不删**（旧实现是 `DELETE FROM novel_snapshots`）：软删除期
    * 用户随时可能恢复，删了快照就等于「恢复回来的章节没有历史版本」。
@@ -331,8 +335,8 @@ export function registerNovelWorkHandlers(): void {
     "novel-chapter-delete",
     (_event, id: string) =>
       dbRun(
-        "UPDATE novel_chapters SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
-        [Date.now(), id],
+        "UPDATE novel_chapters SET deleted_at = ?, deleted_batch = ? WHERE id = ? AND deleted_at IS NULL",
+        [Date.now(), createId("del"), id],
       ).changes > 0,
   );
 

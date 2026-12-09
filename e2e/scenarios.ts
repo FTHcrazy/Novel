@@ -95,7 +95,68 @@ export const SCENARIOS: readonly Scenario[] = [
       "novel-data-replaced → 渲染层自刷新，书架回到备份那一刻",
     ],
   },
+  {
+    id: "trash-work-soft-delete-restore",
+    area: "数据安全",
+    priority: "P0",
+    spec: "e2e/specs/30-trash.spec.ts",
+    tags: ["@journey", "@area:trash"],
+    covers: [
+      "真按钮走完：书架 → 回收站（独立页）→ 单条恢复 → 回收站清空 → 回书架重开",
+      "软删作品只打作品行：回收站必须恰好 1 条 work 条目，卷章不许跟进来",
+      "作品条目的章节数取「仍在架」口径（软删不动卷章，规模不该变 0）",
+      "回收站分类计数（作品 1 / 卷 0 / 章节 0）= 去重逻辑的可观测结果",
+      "恢复只清标记不重建：正文经 IPC 回读与写入逐字一致",
+    ],
+  },
+  {
+    id: "trash-volume-batch-semantics",
+    area: "数据安全",
+    priority: "P0",
+    spec: "e2e/specs/30-trash.spec.ts",
+    tags: ["@journey", "@area:trash"],
+    covers: [
+      "删卷是「同批」语义：卷与其内章节写同一个批号（deleted_batch），这是恢复范围的唯一判据",
+      "批号是独立 id 而非时间戳：背靠背删章再删卷（同一 IPC 序列、可能同毫秒）也不会串批",
+      "随卷删的章节不在回收站里单列（否则同一章出现两次，恢复一条另一条会诡异）",
+      "恢复卷只带回同批章节；删卷之前单独删掉的章节不被顺手复活",
+      "恢复原位插回：卷回到原 sort，不是被追加到末尾",
+    ],
+  },
+  {
+    id: "relation-links-cross-window-broadcast",
+    area: "关系图",
+    priority: "P0",
+    spec: "e2e/specs/40-relation.spec.ts",
+    tags: ["@journey", "@area:relation"],
+    covers: [
+      "关系图窗口真实创建并装载（第二个 BrowserWindow，jsdom 里不存在）",
+      "跨窗口上下文投递：**首开一次点击**就拿到作品上下文（装载早期取走队列导致跳转丢失的回归哨兵）",
+      "novel-graph-commit 单事务落库（端点归属 + 去重 + 新建 1 条）",
+      "broadcastLinksChanged 排除发送者 → 主窗口收到 delta 并打行级补丁",
+      "主窗口右栏「N 个要素 · M 条关联」随之刷新（只有 UI 能证明收到了广播）",
+    ],
+  },
 ];
+
+/**
+ * 已知缺陷（不是「没做」，是「做了但暴露了产品问题，暂用降级路径绕开」）。
+ *
+ * 与 PLANNED_SCENARIOS 的区别：这里的用例**已经能跑绿**，但跑绿依赖一条
+ * 降级路径；缺陷本身仍未被覆盖，修好后应删掉对应条目并补一条正经用例。
+ *
+ * 当前为空 —— 最后一条（关系图首开收不到上下文）已修掉：
+ * 新建窗口的 about:blank 文档里 preload 也会跑一次并把待投递队列取走，回包随
+ * 文档销毁丢失；现在主进程只认真实文档、preload 不在一次性文档里拉，渲染层
+ * 挂载后再补拉一次，用例改回「点一次」。表留着，下一个缺陷直接往这里登记。
+ */
+export const KNOWN_ISSUES: readonly {
+  id: string;
+  area: ScenarioArea;
+  symptom: string;
+  evidence: string;
+  workaround: string;
+}[] = [];
 
 /**
  * 计划中、**尚未实现**的场景（不得计入已覆盖）。
@@ -108,18 +169,6 @@ export const PLANNED_SCENARIOS: readonly {
   priority: "P0" | "P1" | "P2";
   why: string;
 }[] = [
-  {
-    id: "trash-delete-restore",
-    area: "数据安全",
-    priority: "P0",
-    why: "软删 → 回收站 → 恢复的级联与事务，jsdom 只能断言调用了 IPC",
-  },
-  {
-    id: "relation-to-main-refresh",
-    area: "关系图",
-    priority: "P1",
-    why: "跨窗口广播 novel-links-changed → 主窗口刷新，窗口间通信没有任何自动化",
-  },
   {
     id: "settings-theme-all-windows",
     area: "设置",

@@ -102,24 +102,28 @@ describe("卷 / 章的删除兜底（守卫）", () => {
   it("日常删章节是软删除：只打标记，快照也不动（恢复后历史版本要还在）", () => {
     const body = channelBody(HANDLERS, "novel-chapter-delete");
     expect(body).toContain(
-      "UPDATE novel_chapters SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+      "UPDATE novel_chapters SET deleted_at = ?, deleted_batch = ? WHERE id = ? AND deleted_at IS NULL",
     );
+    // 单章删除自成一批：批号必须真的写进去，否则它会被任何同毫秒的卷删除吞掉
+    expect(body).toContain('createId("del")');
     expect(body).not.toContain("DELETE FROM");
   });
 
-  it("日常删卷是软删除，且卷与其章节写**同一个**时间戳（这是「同批」的判据）", () => {
+  it("日常删卷是软删除，卷与其章节写**同一个批号**（这是「同批」的判据）", () => {
     const body = channelBody(HANDLERS, "novel-volume-delete");
     expect(body).not.toContain("DELETE FROM");
     expect(body).toContain(
-      "UPDATE novel_chapters SET deleted_at = ? WHERE volume_id = ? AND deleted_at IS NULL",
+      "UPDATE novel_chapters SET deleted_at = ?, deleted_batch = ? WHERE volume_id = ? AND deleted_at IS NULL",
     );
     expect(body).toContain(
-      "UPDATE novel_volumes SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+      "UPDATE novel_volumes SET deleted_at = ?, deleted_batch = ? WHERE id = ? AND deleted_at IS NULL",
     );
-    // 时间戳只能取一次：两处各写一次 Date.now() 会差几毫秒，批号就对不上了，
-    // 恢复卷时那批章节会被当成「删卷前单独删的」而留在回收站里
-    expect(body.match(/Date\.now\(\)/g)?.length).toBe(1);
-    expect(body).toContain("const now = Date.now();");
+    // 批号只能取一次：两处各取一次会得到两个不同 id，恢复卷就带不回章节
+    expect(body.match(/createId\("del"\)/g)?.length).toBe(1);
+    expect(body).toContain('const batch = createId("del");');
+    // 批号不许退回时间戳：两条 UPDATE 都传 now 就等于「同批 = 同毫秒」，
+    // 而那正是脚本/批处理里连续删章删卷时会踩到的坑
+    expect(body).not.toMatch(/\[\s*now,\s*now\s*,/);
   });
 
   it("彻底删除仍在自己的通道里做级联（软删除不接管物理销毁）", () => {
@@ -148,7 +152,11 @@ describe("卷 / 章的删除兜底（守卫）", () => {
     const body = channelBody(SAFETY, "novel-trash-list");
     expect(body).toContain("NOT EXISTS");
     // 判据必须是批号相等，不能只判「父卷已删」——那会把删卷前单独删的章节也吞掉
-    expect(body).toContain("pv.deleted_at = c.deleted_at");
+    expect(body).toContain("pv.deleted_batch = c.deleted_batch");
+    // 卷条目的章节数同样按批号数（时间戳相等会把同毫秒的另一次删除算进来）
+    expect(body).toContain(
+      "FROM novel_chapters c WHERE c.volume_id = v.id AND c.deleted_batch = v.deleted_batch",
+    );
   });
 
   it("恢复按 kind 分派（三类共用一个通道）", () => {
@@ -163,9 +171,11 @@ describe("卷 / 章的删除兜底（守卫）", () => {
     const start = SAFETY.indexOf("function restoreVolume");
     const body = SAFETY.slice(start, SAFETY.indexOf("function restoreChapter"));
     expect(start).toBeGreaterThan(-1);
-    expect(body).toContain("WHERE volume_id = ? AND deleted_at = ?");
-    expect(body).toContain("const batch = Number(volume.deleted_at);");
+    expect(body).toContain("WHERE volume_id = ? AND deleted_batch = ?");
+    expect(body).toContain("const batch = volume.deleted_batch;");
     expect(body).toContain("[id, batch]");
+    // 退化成时间戳判批 = 同毫秒的两次删除会被一起复活
+    expect(body).not.toContain("Number(volume.deleted_at)");
   });
 
   it("恢复原位插回：原位被占时顺延在架条目，不许把恢复项甩到同级末尾（实机教训）", () => {
@@ -179,8 +189,9 @@ describe("卷 / 章的删除兜底（守卫）", () => {
     // 在架集合不含恢复项（恢复项此刻仍软删），按原 sort 升序交错落位
     expect(body).toContain("AND deleted_at IS NULL ORDER BY sort");
     expect(body).toContain("item.sort <= row.sort");
-    // 恢复项放出的唯一入口：deleted_at 置空与落位同一条 UPDATE
-    expect(body).toContain("SET deleted_at = NULL, sort = ?");
+    // 恢复项放出的唯一入口：标记清空与落位同一条 UPDATE；批号一并清掉，
+    // 不留残值（否则下次删除前它一直挂着一个「已恢复」的旧批号）
+    expect(body).toContain("SET deleted_at = NULL, deleted_batch = NULL, sort = ?");
     // 旧「排末尾」实现不许回来：MAX(sort)+1 兜底就是甩尾
     expect(body).not.toContain("COALESCE(MAX(sort), 0) + 1");
     // 卷与章两条恢复路径都走原位插回
@@ -220,6 +231,16 @@ describe("卷 / 章的删除兜底（守卫）", () => {
   it("老库补卷 / 章的 deleted_at（逐表 pragma 探测后 ALTER）", () => {
     expect(DB).toContain("for (const table of [\"novel_volumes\", \"novel_chapters\"])");
     expect(DB).toContain("ALTER TABLE ${table} ADD COLUMN deleted_at INTEGER");
+  });
+
+  it("老库补 deleted_batch 并按旧口径回填（不回填 = 老回收站里的卷章全消失）", () => {
+    expect(DB).toContain("ALTER TABLE ${table} ADD COLUMN deleted_batch TEXT");
+    // 回填成 'legacy-<deleted_at>'：升级前「同时间戳 = 同批」的分组结果原样保留
+    expect(DB).toContain("SET deleted_batch = 'legacy-' || deleted_at");
+    expect(DB).toContain("WHERE deleted_at IS NOT NULL AND deleted_batch IS NULL");
+    // 建表语句本身也带这一列（新库不该再靠迁移补）
+    expect(DB).toMatch(/CREATE TABLE IF NOT EXISTS novel_volumes[\s\S]*?\bdeleted_batch TEXT/);
+    expect(DB).toMatch(/CREATE TABLE IF NOT EXISTS novel_chapters[\s\S]*?\bdeleted_batch TEXT/);
   });
 });
 

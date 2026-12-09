@@ -13,14 +13,17 @@ type Handler = (...args: unknown[]) => void;
 
 function installApi() {
   const handlers = new Map<string, Handler>();
+  const requestPending = vi.fn();
   const api = {
     windowAPI: {
       on: vi.fn((event: string, handler: Handler) => handlers.set(event, handler)),
       off: vi.fn((event: string) => handlers.delete(event)),
+      requestPending,
     },
   };
   (window as unknown as { electronAPI?: unknown }).electronAPI = api;
   return {
+    requestPending,
     fire: (event: string, payload: unknown) => {
       const handler = handlers.get(event);
       if (!handler) throw new Error(`未注册 ${event}`);
@@ -35,6 +38,12 @@ afterEach(() => {
 });
 
 describe("useRelationContext", () => {
+  it("挂载后主动再要一次待投递消息（装载早期拉取可能白跑的自愈口）", () => {
+    const { requestPending } = installApi();
+    renderHook(() => useRelationContext());
+    expect(requestPending).toHaveBeenCalledTimes(1);
+  });
+
   it("打开时携带的上下文直接绑定", () => {
     const { fire } = installApi();
     const { result } = renderHook(() => useRelationContext());

@@ -144,7 +144,8 @@ interface NovelTrashListResult {
  *   `原sort + ≤它的恢复项条数`（恢复项自身占位让它在恢复项之后一位）。
  *
  * 调用方保证 `restored` 行此刻仍是软删状态（deleted_at 非空），本函数
- * 顺手把它们放出（deleted_at = NULL）——在架集合的统计因此天然不含恢复项。
+ * 顺手把它们放出（deleted_at / deleted_batch 一并清空）——在架集合的统计
+ * 因此天然不含恢复项；批号不留残值，下次删除才会写入新的 id。
  */
 function restoreIntoSort(
   table: "novel_chapters" | "novel_volumes",
@@ -165,7 +166,7 @@ function restoreIntoSort(
   }
   for (let index = 0; index < ordered.length; index += 1) {
     const item = ordered[index]!;
-    novelRun(`UPDATE ${table} SET deleted_at = NULL, sort = ? WHERE id = ?`, [
+    novelRun(`UPDATE ${table} SET deleted_at = NULL, deleted_batch = NULL, sort = ? WHERE id = ?`, [
       item.sort + index,
       item.id,
     ]);
@@ -175,27 +176,32 @@ function restoreIntoSort(
 /**
  * 恢复一个卷：卷本身 + **与它同批删掉**的章节。
  *
- * 判据是 deleted_at 相等（删卷时卷与其内章节写同一个时间戳，见 novel-db 注释）。
- * 删除这个卷之前用户单独删过的章节时间戳更早，不会被顺手复活 —— 它们仍以
- * 独立条目留在回收站里，恢复哪一个由用户决定。
+ * 判据是 `deleted_batch` 相等（删卷时卷与其内章节写同一个批号，见
+ * novel-handlers-chapters）。删除这个卷之前用户单独删过的章节批号不同，
+ * 不会被顺手复活 —— 它们仍以独立条目留在回收站里，恢复哪一个由用户决定。
+ *
+ * ⚠️ 不许退回去用 `deleted_at` 相等判批：两次 IPC 连续调用会落在同一毫秒，
+ * 那一刻「先单独删的章」会被当成「随卷删的」。
  */
 function restoreVolume(id: string): boolean {
   const db = getNovelDb();
   const apply = db.transaction((): boolean => {
     const volume = novelGet(
-      "SELECT work_id, sort, deleted_at FROM novel_volumes WHERE id = ? AND deleted_at IS NOT NULL",
+      "SELECT work_id, sort, deleted_batch FROM novel_volumes WHERE id = ? AND deleted_at IS NOT NULL",
       [id],
-    ) as { work_id: string; sort: number; deleted_at: number } | undefined;
+    ) as { work_id: string; sort: number; deleted_batch: string | null } | undefined;
     if (!volume) return false;
-    const batch = Number(volume.deleted_at);
+    const batch = volume.deleted_batch;
     // 卷本体原位插回（在架卷整体顺延），同批章节随后同样原位插回
     restoreIntoSort("novel_volumes", { column: "work_id", value: volume.work_id }, [
       { id, sort: volume.sort },
     ]);
-    const children = novelAll(
-      "SELECT id, sort FROM novel_chapters WHERE volume_id = ? AND deleted_at = ? ORDER BY sort",
-      [id, batch],
-    ) as Array<{ id: string; sort: number }>;
+    const children = batch
+      ? (novelAll(
+          "SELECT id, sort FROM novel_chapters WHERE volume_id = ? AND deleted_batch = ? ORDER BY sort",
+          [id, batch],
+        ) as Array<{ id: string; sort: number }>)
+      : [];
     restoreIntoSort("novel_chapters", { column: "volume_id", value: id }, children);
     // 卷回到编辑器可见的内存里靠广播：编辑器 bundle 不重载就还是删卷后的快照
     broadcastTrashChanged();
@@ -485,6 +491,7 @@ export function registerNovelSafetyHandlers(): void {
      * - work：整部作品。软删只标作品行，卷章仍在架（deleted_at 为 NULL），
      *   所以这里的卷/章计数取「在架」那部分就是这部书的真实规模。
      * - volume：整卷。章数 / 字数只数**与本卷同批**删掉的那些（= 随卷一起走的）。
+     *   批号相等才是同批 —— 时间戳相等不算（同毫秒的两次删除是两件事）。
      * - chapter：单章。⚠️ 必须排除「随卷一起删」的那批 —— 它们已经由上面那条
      *   卷条目代表了，再列一遍就是同一个东西在回收站里出现两次，而且恢复其中
      *   一条时另一条会变得莫名其妙。
@@ -501,8 +508,8 @@ export function registerNovelSafetyHandlers(): void {
        SELECT 'volume', v.id, v.name, v.deleted_at,
               w.name, '',
               0,
-              (SELECT COUNT(*) FROM novel_chapters c WHERE c.volume_id = v.id AND c.deleted_at = v.deleted_at),
-              (SELECT COALESCE(SUM(c.word_count), 0) FROM novel_chapters c WHERE c.volume_id = v.id AND c.deleted_at = v.deleted_at)
+              (SELECT COUNT(*) FROM novel_chapters c WHERE c.volume_id = v.id AND c.deleted_batch = v.deleted_batch),
+              (SELECT COALESCE(SUM(c.word_count), 0) FROM novel_chapters c WHERE c.volume_id = v.id AND c.deleted_batch = v.deleted_batch)
          FROM novel_volumes v
          JOIN novel_works w ON w.id = v.work_id
         WHERE v.deleted_at IS NOT NULL
@@ -518,7 +525,7 @@ export function registerNovelSafetyHandlers(): void {
             SELECT 1 FROM novel_volumes pv
              WHERE pv.id = c.volume_id
                AND pv.deleted_at IS NOT NULL
-               AND pv.deleted_at = c.deleted_at
+               AND pv.deleted_batch = c.deleted_batch
           )
        UNION ALL
        -- O-13b（2.71.0）：要素单条进回收站。作品整本在回收站时不再单列它的

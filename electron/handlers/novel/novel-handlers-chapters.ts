@@ -6,7 +6,7 @@
  */
 
 import type { NovelVolumeDto, NovelChapterDto, ChapterOrderUpdate, VolumeOrderUpdate } from "./novel-handlers-shared";
-import { isChapterStatus, broadcastTrashChanged } from "./novel-handlers-shared";
+import { isChapterStatus, broadcastTrashChanged, createId } from "./novel-handlers-shared";
 import { ipcMain } from "electron";
 import { novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { log } from "../../core/logger";
@@ -302,10 +302,12 @@ export function registerNovelChapterHandlers(): void {
         ).changes;
         if (hit === 0) return false;
         const now = Date.now();
+        // 被并掉的章节是同一批（同一次合并动作），共用批号便于整批恢复
+        const batch = createId("del");
         for (const id of removed) {
           dbRun(
-            "UPDATE novel_chapters SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
-            [now, id],
+            "UPDATE novel_chapters SET deleted_at = ?, deleted_batch = ? WHERE id = ? AND deleted_at IS NULL",
+            [now, batch, id],
           );
         }
         return true;
@@ -342,23 +344,27 @@ export function registerNovelChapterHandlers(): void {
   });
 
   /*
-   * 删除卷 = 移入回收站（软删除，2.4.0）。卷与其内章节打**同一个时间戳**，
-   * 这个相同值就是「同一批」的判据：恢复卷时只带回这一批，删卷之前单独删掉的
-   * 章节仍留在回收站里单独一条，不会被顺手复活。
+   * 删除卷 = 移入回收站（软删除，2.4.0）。
+   *
+   * 卷与其内章节打**同一个批号**（用 deleted_batch，不再拿时间戳当批号）：
+   * 恢复卷时只带回这一批，删卷之前单独删掉的章节仍留在回收站里单独一条，不会
+   * 被顺手复活。时间戳只用于「回收站按删除时间排序 / 算保留期」，不参与分组。
    *
    * 大纲条目 / 快照一概不动 —— 恢复后它们还挂在原来的卷章上。
    */
   ipcMain.handle("novel-volume-delete", (_event, id: string) => {
     const db = getDb();
     const now = Date.now();
+    // 一次删除动作 = 一个批号：两处各取一次会得到两个不同 id，恢复卷就带不回章节
+    const batch = createId("del");
     const apply = db.transaction(() => {
       dbRun(
-        "UPDATE novel_chapters SET deleted_at = ? WHERE volume_id = ? AND deleted_at IS NULL",
-        [now, id],
+        "UPDATE novel_chapters SET deleted_at = ?, deleted_batch = ? WHERE volume_id = ? AND deleted_at IS NULL",
+        [now, batch, id],
       );
       return dbRun(
-        "UPDATE novel_volumes SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
-        [now, id],
+        "UPDATE novel_volumes SET deleted_at = ?, deleted_batch = ? WHERE id = ? AND deleted_at IS NULL",
+        [now, batch, id],
       ).changes;
     });
     return Number(apply()) > 0;
