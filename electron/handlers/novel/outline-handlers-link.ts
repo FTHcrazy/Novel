@@ -136,7 +136,7 @@ export function registerOutlineLinkHandlers(): void {
    */
   ipcMain.handle(
     "novel-outline-sync-work-characters",
-    (event, projectId: string): {
+    (_event, projectId: string): {
       inserted: number;
       updated: number;
       /** 反向推送：本次新写进作品的手建要素数（供渲染层提示） */
@@ -225,8 +225,8 @@ export function registerOutlineLinkHandlers(): void {
       // 还是空的）与之后每次装载都跑一遍，幂等、零变化零写入。放在拉取之后：
       // 先让作品内容流进大纲，再把大纲的手建行补出去，避免同一轮里两边抢写。
       const outcome = pushOutlineEntitiesToWork(projectId);
-      broadcastPushedEntities(event.sender, project.work_id, outcome);
-      const pushed = outcome.created.length;
+      broadcastPushedEntities(project.work_id, outcome);
+      const pushed = outcome.created;
       return {
         inserted,
         updated: plan.length - inserted,

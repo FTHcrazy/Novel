@@ -78,6 +78,11 @@ export interface WorkEntityTarget {
   id: string;
   name: string;
   summary: string;
+  /**
+   * 作品侧当前别名（已解码）。缺省 = 调用方没查这一列 → 不参与比对
+   * （宁多多写一次 UPDATE，也不要漏掉「只改了别名」这种改动）。
+   */
+  aliases?: string[];
   /** 已进回收站：不复活（作者明确删过） */
   deleted: boolean;
 }
@@ -184,7 +189,8 @@ export function planCharacterSync(
  * 只处理作者在大纲侧手建的实体（id 以 `ol-n-` 开头）：
  * - 类型没有作品侧对应槽位（线索 clue、以及任何未知类型）→ 跳过；
  * - 作品侧已进回收站 → 跳过，不替作者复活；
- * - 作品侧已有同名同简介的同 id 卡 → 跳过（零变化零写入，装载时可放心重跑）；
+ * - 作品侧已有同 id 且名字 / 简介 / 别名都一致的卡 → 跳过（零变化零写入，
+ *   装载时可放心重跑）；
  * - 其余 → 新建或覆盖 name / type / aliases / summary。
  *
  * 不按「同名」去重：同名可能是作者刻意建的两个人物（同名不同人），静默合并
@@ -209,12 +215,17 @@ export function planOutlineToWorkSync(
     const summary = clamp(entity.body, 2000);
     const target = byId.get(entity.id);
     if (target?.deleted) continue; // 作者在作品侧删过：不复活
-    if (target && target.name === name && target.summary === summary) continue;
+    const aliases = splitOutlineAliases(entity.aliases, name);
+    const sameAliases =
+      !target?.aliases ||
+      (target.aliases.length === aliases.length &&
+        target.aliases.every((alias, index) => alias === aliases[index]));
+    if (target && target.name === name && target.summary === summary && sameAliases) continue;
     plan.push({
       id: entity.id,
       type: workType,
       name,
-      aliases: splitOutlineAliases(entity.aliases, name),
+      aliases,
       summary,
       isNew: !target,
     });

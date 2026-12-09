@@ -526,8 +526,9 @@ CREATE INDEX IF NOT EXISTS idx_chapters_outline_event ON novel_chapters(outline_
 | 来源判据 | 只推 id 以 `ol-n-` 开头的手建实体；镜像实体（id 即作品 id）**不推**，否则会把作品旧值写回去，形成两侧互相覆盖 |
 | 字段映射 | name → name、aliases（逗号 / 顿号拆分并去重）→ 作品 aliases 数组、body → summary；content 留空，fields 置 `{}` |
 | 类型映射 | `char→character` / `place→location` / `force→faction` / `item→item`；**clue 无对应槽位，不推** |
-| 时机 | ① 绑定作品成功后（`bindWork` 新建的空作品同样写入）；② 每次 `entity-save`（新建 / 改名 / 改简介）推这一条；③ 每次装载已绑定大纲时全量补一遍（幂等） |
+| 时机 | ① 绑定作品成功后（`bindWork` 新建的空作品同样写入）；② 每次 `entity-save`（新建 / 改名 / 改别名 / 改简介）推这一条；③ 每次装载已绑定大纲时全量补一遍（幂等） |
 | 语义 | 幂等 upsert：作品侧没有该 id → 新建（sort 接在末尾）；有 → 覆盖 name/type/aliases/summary；**作品侧已进回收站则跳过，不替作者复活**；只增不删，大纲删角色不联动删作品 |
+| 可见性 | 推送后广播 `novel-entities-changed`（`restored` = 本次新建 + 覆盖的**完整本体**），**不排除发送者**：大纲页与作品页同在主窗口，排除等于谁都不通知；作品侧按 id upsert（没有则追加、已有则覆盖），不重载 bundle。只广播新建会让「改名」在作品页静默不生效 |
 | 提示 | 推了 N 条时 toast「已… · 带进作品 N 条」；零变化静默；失败静默（不阻断保存） |
 | 不合并 | 不按同名去重：同名可能是两个人物，静默合并要改 casts 引用，代价远大于收益 |
 

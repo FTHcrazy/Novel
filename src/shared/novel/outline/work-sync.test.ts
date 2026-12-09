@@ -150,6 +150,15 @@ describe("planOutlineToWorkSync（大纲 → 作品）", () => {
     expect(plan[0]).toMatchObject({ isNew: false, name: "林晚晴", summary: "女主角" });
   });
 
+  it("只改别名也会推：别名清单变了同样要落到作品侧", () => {
+    const plan = planOutlineToWorkSync(
+      [local({ aliases: "晚晚,阿晚" })],
+      [target({ aliases: ["晚晚"] })],
+    );
+    expect(plan).toHaveLength(1);
+    expect(plan[0]).toMatchObject({ isNew: false, aliases: ["晚晚", "阿晚"] });
+  });
+
   it("作品侧已进回收站 → 跳过，不替作者复活", () => {
     expect(planOutlineToWorkSync([local()], [target({ deleted: true })])).toEqual([]);
   });

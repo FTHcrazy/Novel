@@ -598,11 +598,17 @@ export function useNovelData() {
   }, []);
 
   /**
-   * 要素变更的反向同步（删除进回收站 / 从回收站恢复）。
+   * 要素变更的反向同步（删除进回收站 / 从回收站恢复 / 大纲把手建角色写进作品）。
    *
-   * 与 links 同一套口径：按 id 幂等合并、不重载 bundle。恢复必须带**完整本体**：
-   * 删除时内存里已经把这张卡摘掉了，只给 id 无从重建（没有「按 id 取要素」的通道）。
-   * 恢复随本体带回它两端的关联，否则卡片回来但关系全丢 —— 库里有、屏上没有。
+   * 与 links 同一套口径：按 id 合并、不重载 bundle。`restored` 必须带**完整
+   * 本体**：新建时内存里没有这张卡，改名时内存里还是旧值，只给 id 都无从修。
+   *
+   * 两条与 links 不同的取舍：
+   * - `restored` 是 **upsert**（已有则覆盖）。上一版只补内存里没有的 id，导致
+   *   大纲改名推过来后作品页一直显示旧名字（实机报障）。
+   * - 要素增量**不按当前作品过滤**：DTO 自带 workId、id 全局唯一，按 id 合并
+   *   不会串书；而绑定作品时作者往往还停在大纲页，当前书不是那一本，滤掉就
+   *   变成「库里有、切回作品看不到」。links 没有 workId 归属，仍按书过滤。
    */
   useEffect(() => {
     const api = window.electronAPI?.windowAPI;
@@ -613,13 +619,13 @@ export function useNovelData() {
         | undefined;
       if (!payload || typeof payload !== "object") return;
       const deltaWorkId = typeof payload.workId === "string" ? payload.workId : "";
-      if (deltaWorkId && activeWorkIdRef.current && deltaWorkId !== activeWorkIdRef.current) {
-        return;
-      }
       const deleted = Array.isArray(payload.deleted) ? (payload.deleted as string[]) : [];
       const restored = Array.isArray(payload.restored) ? (payload.restored as NovelEntity[]) : [];
       const backLinks = Array.isArray(payload.links) ? (payload.links as NovelLink[]) : [];
       if (deleted.length === 0 && restored.length === 0) return;
+      const sameWork =
+        !deltaWorkId || !activeWorkIdRef.current || deltaWorkId === activeWorkIdRef.current;
+      const linksDelta = sameWork ? backLinks : [];
       const gone = new Set(deleted);
       setBundle((current) => {
         if (!current) return current;
@@ -634,13 +640,21 @@ export function useNovelData() {
           );
         }
         if (restored.length > 0) {
+          const incoming = new Map(restored.filter((item) => item?.id).map((item) => [item.id, item]));
+          let overwritten = false;
+          const merged = entities.map((entity) => {
+            const next = incoming.get(entity.id);
+            if (!next) return entity;
+            overwritten = true;
+            return next;
+          });
           const known = new Set(entities.map((entity) => entity.id));
-          const fresh = restored.filter((entity) => entity.id && !known.has(entity.id));
-          if (fresh.length > 0) entities = [...entities, ...fresh];
+          const fresh = [...incoming.values()].filter((entity) => !known.has(entity.id));
+          if (overwritten || fresh.length > 0) entities = [...merged, ...fresh];
         }
-        if (backLinks.length > 0) {
+        if (linksDelta.length > 0) {
           const knownLinks = new Set(links.map((link) => link.id));
-          const freshLinks = backLinks.filter((link) => link.id && !knownLinks.has(link.id));
+          const freshLinks = linksDelta.filter((link) => link.id && !knownLinks.has(link.id));
           if (freshLinks.length > 0) links = [...freshLinks, ...links];
         }
         if (entities === current.entities && links === current.links) return current;

@@ -161,7 +161,7 @@ export function registerOutlineBoardHandlers(): void {
 
   /* ── 实体（删实体 = 全部出场一起消失，单事务）────────────────── */
 
-  ipcMain.handle("novel-outline-entity-save", (event, entity: EntityInput) => {
+  ipcMain.handle("novel-outline-entity-save", (_event, entity: EntityInput) => {
     if (!entity?.id) return false;
     const existing = dbGet(
       `SELECT e.id, e.project_id, p.work_id AS work_id FROM novel_outline_entities e
@@ -183,7 +183,10 @@ export function registerOutlineBoardHandlers(): void {
       // 手建要素的每次改写都镜像进作品（改名 / 改简介要立刻可见，不能等下次装载）。
       // 只处理 ol-n-*：镜像实体的 id 就是作品 id，反过来推会把作品旧值写回去。
       if (entity.id.startsWith(OUTLINE_LOCAL_PREFIX)) {
-        broadcastPushedEntities(event.sender, existing.work_id, pushOutlineEntitiesToWork(existing.project_id, entity.id));
+        broadcastPushedEntities(
+          existing.work_id,
+          pushOutlineEntitiesToWork(existing.project_id, entity.id),
+        );
       }
       return true;
     }
@@ -198,7 +201,7 @@ export function registerOutlineBoardHandlers(): void {
     );
     // 新建同样即时镜像（作品为空时也照写：绑定新书后第一个角色就能落进作品）
     if (entity.id.startsWith(OUTLINE_LOCAL_PREFIX)) {
-      broadcastPushedEntities(event.sender, projectRow.work_id, pushOutlineEntitiesToWork(projectId, entity.id));
+      broadcastPushedEntities(projectRow.work_id, pushOutlineEntitiesToWork(projectId, entity.id));
     }
     return true;
   });

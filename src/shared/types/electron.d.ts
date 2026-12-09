@@ -202,7 +202,11 @@ export interface NovelEntitiesDelta {
   created?: Array<{ id: string; name: string; type: string }>
   /** 被删掉（进回收站或彻底删除）的要素 id */
   deleted?: string[]
-  /** 从回收站恢复、或大纲把手建角色首次写进本书的要素本体（接收方内存里没有这张卡，必须带全量） */
+  /**
+   * 要素完整本体：从回收站恢复、或大纲把手建角色写进本书（新建与改名）。
+   * 接收方按 id upsert（内存里没有则追加，已有则以库为准覆盖）——
+   * 新建时内存里没有这张卡，改名时内存里还是旧值，只给 id 都无从修。
+   */
   restored?: NovelEntityDTO[]
   /** 随恢复一起回来的关联（两端任一方是恢复的那张卡） */
   links?: NovelLinkDTO[]

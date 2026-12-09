@@ -16,7 +16,6 @@
 import type { OutlineEntityMirror } from "../../../src/shared/novel/outline/work-sync";
 import type { NovelEntityDTO } from "../../../src/shared/types/electron";
 import { planOutlineToWorkSync } from "../../../src/shared/novel/outline/work-sync";
-import type { WebContents } from "electron";
 import { broadcastEntitiesChanged } from "../../novel/novel-links-events";
 import { log } from "../../core/logger";
 import {
@@ -27,21 +26,75 @@ import {
 } from "../../novel/novel-db";
 import { getProjectRow } from "./outline-handlers-shared";
 
-/** 推送结果：新建的卡（完整本体，供广播给作品侧）+ 覆盖了几张 */
+/** 推送结果：新建几张、覆盖几张、以及被写过的卡（完整本体，供广播） */
 export interface OutlinePushOutcome {
-  /**
-   * 本次新建的作品要素**完整本体**。
-   *
-   * 为什么带全量而不是只带 id / 名字：作品侧（主窗口）的内存 bundle 里没有
-   * 这张卡，精简载荷只能显示一个没有简介的空壳；而重载 bundle 会顶掉正在
-   * 编辑的正文。走 `novel-entities-changed` 的 `restored` 通道按 id 幂等合并，
-   * 两条都避开。
-   */
-  created: NovelEntityDTO[];
+  /** 本次新建的卡数 */
+  created: number;
+  /** 本次覆盖的既有卡数 */
   updated: number;
+  /**
+   * 本次写入的全部作品要素**完整本体**（新建 + 覆盖）。
+   *
+   * 为什么新建与覆盖都要带、且要带全量：作品侧内存里这两种情况分别是
+   * 「没有这张卡」与「还是旧名字 / 旧简介」，只给 id / 名字都重建不出来；
+   * 而重载整个 bundle 会顶掉正在编辑的正文。走 `novel-entities-changed`
+   * 按 id 覆盖合并，两条都避开。
+   *
+   * 只广播新建是上一版的漏洞：在大纲里改角色名走的是 UPDATE，作品侧
+   * 永远收不到，切回写作页还是旧名字（实机报障）。
+   */
+  changed: NovelEntityDTO[];
 }
 
-const EMPTY: OutlinePushOutcome = { created: [], updated: 0 };
+const EMPTY: OutlinePushOutcome = { created: 0, updated: 0, changed: [] };
+
+/** novel_entities 的最小投影（广播用的完整本体来源） */
+interface EntityRow {
+  id: string;
+  work_id: string;
+  type: string;
+  name: string;
+  aliases: string;
+  summary: string;
+  content: string;
+  fields: string;
+  sort: number;
+}
+
+function parseJson<T>(value: string, fallback: T): T {
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** JSON 数组文本 → 字符串数组（aliases 列） */
+function toStringArray(value: string): string[] {
+  const parsed = parseJson<unknown>(value ?? "[]", []);
+  return Array.isArray(parsed)
+    ? parsed.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+/** 库行 → 渲染层要素 DTO（aliases / fields 都是 JSON 文本） */
+function rowToDto(row: EntityRow): NovelEntityDTO {
+  const fields = parseJson<unknown>(row.fields ?? "{}", {});
+  return {
+    id: row.id,
+    workId: row.work_id,
+    type: row.type as NovelEntityDTO["type"],
+    name: row.name,
+    aliases: toStringArray(row.aliases),
+    summary: row.summary,
+    content: row.content,
+    fields:
+      fields && typeof fields === "object" && !Array.isArray(fields)
+        ? (fields as Record<string, string>)
+        : {},
+    sort: Number(row.sort) || 0,
+  };
+}
 
 /**
  * 把某份大纲的手建要素推进它绑定的作品。
@@ -81,13 +134,15 @@ export function pushOutlineEntitiesToWork(
     colorSlot: row.color_slot,
   }));
 
-  // 已删除的也要读出来：它的存在决定「不复活」，不能当成没有
+  // 已删除的也要读出来：它的存在决定「不复活」，不能当成没有；
+  // 别名要带上：只改别名的改动同样要推（否则作品侧永远停在旧别名）
   const workRows = novelAll(
-    "SELECT id, name, summary, deleted_at FROM novel_entities WHERE work_id = ?",
+    "SELECT id, name, aliases, summary, deleted_at FROM novel_entities WHERE work_id = ?",
     [workId],
   ) as Array<{
     id: string;
     name: string;
+    aliases: string;
     summary: string;
     deleted_at: number | null;
   }>;
@@ -98,12 +153,14 @@ export function pushOutlineEntitiesToWork(
       id: row.id,
       name: row.name,
       summary: row.summary,
+      aliases: toStringArray(row.aliases),
       deleted: row.deleted_at !== null,
     })),
   );
   if (plan.length === 0) return EMPTY;
 
-  const created: NovelEntityDTO[] = [];
+  const changed: NovelEntityDTO[] = [];
+  let created = 0;
   let updated = 0;
   try {
     const db = getNovelDb();
@@ -135,7 +192,8 @@ export function pushOutlineEntitiesToWork(
             now,
             now,
           );
-          created.push({
+          created += 1;
+          changed.push({
             id: row.id,
             workId,
             type: row.type as NovelEntityDTO["type"],
@@ -163,7 +221,17 @@ export function pushOutlineEntitiesToWork(
             row.id,
             workId,
           );
-        if (Number(result.changes) > 0) updated += 1;
+        if (Number(result.changes) > 0) {
+          updated += 1;
+          // 覆盖也要把新值告诉作品侧：改名 / 改简介走的就是这条分支，
+          // 不广播的话作品页会一直显示旧名字（实机报障）。
+          const fresh = novelGet(
+            `SELECT id, work_id, type, name, aliases, summary, content, fields, sort
+               FROM novel_entities WHERE id = ?`,
+            [row.id],
+          ) as EntityRow | undefined;
+          if (fresh) changed.push(rowToDto(fresh));
+        }
       }
     });
     apply();
@@ -174,23 +242,25 @@ export function pushOutlineEntitiesToWork(
     });
     return EMPTY;
   }
-  return { created, updated };
+  return { created, updated, changed };
 }
 
 /**
- * 推送成功后把新建的作品要素卡广播给作品侧（主窗口 / 行囊 / 关系图）。
+ * 把推送写过的作品要素广播给作品侧（主窗口 / 行囊 / 关系图）。
  *
- * 走 `restored` 而不是 `created`：作品侧内存里没有这张卡，而 `created` 只带
- * id / 名字 / 类型，接收方重建不出简介与别名；`restored` 是**完整本体**，
- * 且消费方已有按 id 幂等合并的逻辑（不重载 bundle，不会顶掉正在编辑的正文）。
+ * **不排除发送者**：大纲页与作品页同属主窗口（同一个 WebContents），
+ * `broadcastEntitiesChanged` 一排除就等于「谁都不通知」——正文里表现成
+ * 「库里已经有卡了，切回作品还是看不到」。其它窗口收到后按 workId 过滤，
+ * 不会串书。
  *
- * 必须带 `workId`：消费方在 workId 缺省时不做过滤，会把别的书的要素塞进来。
+ * 走 `restored` 通道（完整本体）：新建时作品侧内存里没有这张卡，改名时
+ * 内存里还是旧值，两种情况都得靠本体覆盖；消费方按 id upsert，不重载
+ * bundle，不会顶掉正在编辑的正文。
  */
 export function broadcastPushedEntities(
-  sender: WebContents,
   workId: string | null,
   outcome: OutlinePushOutcome,
 ): void {
-  if (!workId || outcome.created.length === 0) return;
-  broadcastEntitiesChanged(sender, { workId, restored: outcome.created });
+  if (!workId || outcome.changed.length === 0) return;
+  broadcastEntitiesChanged(null, { workId, restored: outcome.changed });
 }

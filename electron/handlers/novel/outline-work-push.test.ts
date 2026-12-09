@@ -37,8 +37,13 @@ vi.mock("./outline-handlers-shared", () => ({
       .prepare("SELECT * FROM novel_outline_projects WHERE id = ?")
       .get(id),
 }));
+/** 广播结果单独收集：要断言「不排除发送者」与「带完整本体」两件事 */
+const hub = vi.hoisted(() => ({ broadcast: vi.fn() }));
+vi.mock("../../novel/novel-links-events", () => ({
+  broadcastEntitiesChanged: hub.broadcast,
+}));
 
-import { pushOutlineEntitiesToWork } from "./outline-work-push";
+import { broadcastPushedEntities, pushOutlineEntitiesToWork } from "./outline-work-push";
 
 const PROJECT = "p1";
 const WORK = "w1";
@@ -63,6 +68,7 @@ beforeEach(() => {
     );
   `);
   holder.__outlinePushDb = db;
+  hub.broadcast.mockReset();
 });
 
 function bindWork(workId: string | null): void {
@@ -100,7 +106,7 @@ describe("pushOutlineEntitiesToWork", () => {
   it("草稿（未绑定作品）：一行都不写", () => {
     bindWork(null);
     addOutlineEntity("ol-n-1");
-    expect(pushOutlineEntitiesToWork(PROJECT)).toEqual({ created: [], updated: 0 });
+    expect(pushOutlineEntitiesToWork(PROJECT)).toEqual({ created: 0, updated: 0, changed: [] });
     expect(workRows()).toHaveLength(0);
   });
 
@@ -110,8 +116,17 @@ describe("pushOutlineEntitiesToWork", () => {
 
     const outcome = pushOutlineEntitiesToWork(PROJECT);
 
-    expect(outcome.created).toHaveLength(1);
-    expect(outcome.created[0]).toMatchObject({ id: "ol-n-1", workId: WORK, sort: 1 });
+    expect(outcome.created).toBe(1);
+    expect(outcome.changed).toHaveLength(1);
+    expect(outcome.changed[0]).toMatchObject({
+      id: "ol-n-1",
+      workId: WORK,
+      type: "character",
+      name: "林晚",
+      aliases: ["晚晚", "阿晚"],
+      summary: "主角",
+      sort: 1,
+    });
     const [row] = workRows();
     expect(row).toMatchObject({
       id: "ol-n-1",
@@ -134,7 +149,7 @@ describe("pushOutlineEntitiesToWork", () => {
     pushOutlineEntitiesToWork(PROJECT);
 
     const again = pushOutlineEntitiesToWork(PROJECT);
-    expect(again).toEqual({ created: [], updated: 0 });
+    expect(again).toEqual({ created: 0, updated: 0, changed: [] });
     expect(workRows()).toHaveLength(1);
   });
 
@@ -149,6 +164,17 @@ describe("pushOutlineEntitiesToWork", () => {
     const outcome = pushOutlineEntitiesToWork(PROJECT, "ol-n-1");
 
     expect(outcome.updated).toBe(1);
+    // 覆盖也必须回传完整新本体：作品页靠它把旧名字换掉（只广播新建会让
+    // 作品侧永远停在旧名字 —— 实机报障）
+    expect(outcome.changed).toHaveLength(1);
+    expect(outcome.changed[0]).toMatchObject({
+      id: "ol-n-1",
+      workId: WORK,
+      name: "林晚晴",
+      summary: "女主角",
+      aliases: ["晚晚", "阿晚"],
+      sort: 1,
+    });
     expect(workRows()).toHaveLength(1);
     expect(workRows()[0]).toMatchObject({ name: "林晚晴", summary: "女主角" });
   });
@@ -162,7 +188,7 @@ describe("pushOutlineEntitiesToWork", () => {
       .run("ol-n-1");
 
     const outcome = pushOutlineEntitiesToWork(PROJECT);
-    expect(outcome).toEqual({ created: [], updated: 0 });
+    expect(outcome).toEqual({ created: 0, updated: 0, changed: [] });
     const [row] = workRows();
     expect(row.name).toBe("林晚"); // 未被大纲内容覆盖
   });
@@ -172,7 +198,7 @@ describe("pushOutlineEntitiesToWork", () => {
     addOutlineEntity("ol-n-clue", { type: "clue", name: "玉佩" });
     addOutlineEntity("e-mirror", { name: "镜像角色" });
 
-    expect(pushOutlineEntitiesToWork(PROJECT)).toEqual({ created: [], updated: 0 });
+    expect(pushOutlineEntitiesToWork(PROJECT)).toEqual({ created: 0, updated: 0, changed: [] });
     expect(workRows()).toHaveLength(0);
   });
 
@@ -190,5 +216,47 @@ describe("pushOutlineEntitiesToWork", () => {
     pushOutlineEntitiesToWork(PROJECT);
 
     expect(workRows().map((row) => row.sort)).toEqual([7, 8, 9]);
+  });
+});
+
+describe("broadcastPushedEntities", () => {
+  it("不排除发送者：大纲页与作品页同在主窗口，排除等于谁都不通知", () => {
+    bindWork(WORK);
+    addOutlineEntity("ol-n-1");
+    const outcome = pushOutlineEntitiesToWork(PROJECT);
+
+    broadcastPushedEntities(WORK, outcome);
+
+    expect(hub.broadcast).toHaveBeenCalledTimes(1);
+    const [sender, delta] = hub.broadcast.mock.calls[0] as [
+      unknown,
+      { workId?: string; restored?: Array<Record<string, unknown>> },
+    ];
+    expect(sender, "传 null 才会广播给主窗口自己").toBeNull();
+    expect(delta.workId).toBe(WORK);
+    expect(delta.restored?.[0]).toMatchObject({
+      id: "ol-n-1",
+      workId: WORK,
+      name: "林晚",
+      aliases: ["晚晚", "阿晚"],
+      summary: "主角",
+    });
+  });
+
+  it("零变更不广播（每次装载都会跑一遍，空广播是噪音）", () => {
+    bindWork(WORK);
+    addOutlineEntity("ol-n-1");
+    pushOutlineEntitiesToWork(PROJECT);
+
+    broadcastPushedEntities(WORK, pushOutlineEntitiesToWork(PROJECT));
+
+    expect(hub.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("未绑定作品不广播", () => {
+    bindWork(null);
+    addOutlineEntity("ol-n-1");
+    broadcastPushedEntities(null, pushOutlineEntitiesToWork(PROJECT));
+    expect(hub.broadcast).not.toHaveBeenCalled();
   });
 });
