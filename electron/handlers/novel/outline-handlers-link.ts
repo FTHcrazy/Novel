@@ -10,6 +10,7 @@ import { clampText, clampInt, normalizeEntityType, normalizeZoneShape, mapEntity
 import { ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import { planCharacterSync } from "../../../src/shared/novel/outline/work-sync";
+import { pushOutlineEntitiesToWork, broadcastPushedEntities } from "./outline-work-push";
 import { novelAll as dbAll, novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb, isNovelDbReady } from "../../novel/novel-db";
 import { log } from "../../core/logger";
 
@@ -135,9 +136,11 @@ export function registerOutlineLinkHandlers(): void {
    */
   ipcMain.handle(
     "novel-outline-sync-work-characters",
-    (_event, projectId: string): {
+    (event, projectId: string): {
       inserted: number;
       updated: number;
+      /** 反向推送：本次新写进作品的手建要素数（供渲染层提示） */
+      pushed: number;
       entities: OutlineEntityDTO[];
     } | null => {
       if (!isNovelDbReady()) return null;
@@ -218,9 +221,16 @@ export function registerOutlineLinkHandlers(): void {
         }
       }
       const inserted = plan.filter((row) => row.isNew).length;
+      // 反向补足：把大纲里手建的角色（ol-n-*）一并推进作品，绑定时（作品可能
+      // 还是空的）与之后每次装载都跑一遍，幂等、零变化零写入。放在拉取之后：
+      // 先让作品内容流进大纲，再把大纲的手建行补出去，避免同一轮里两边抢写。
+      const outcome = pushOutlineEntitiesToWork(projectId);
+      broadcastPushedEntities(event.sender, project.work_id, outcome);
+      const pushed = outcome.created.length;
       return {
         inserted,
         updated: plan.length - inserted,
+        pushed,
         entities: loadEntityDtos(projectId),
       };
     },

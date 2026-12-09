@@ -51,6 +51,7 @@ vi.mock("../../NovelPage/services/outline-service", () => ({
 }));
 
 import {
+  bindOutlineWork,
   fetchOutlineBundle,
   fetchOutlineProjects,
   saveOutlineEra,
@@ -160,6 +161,7 @@ describe("load：已绑定大纲装载即同步作品角色", () => {
     vi.mocked(syncOutlineWorkCharacters).mockResolvedValue({
       inserted: 2,
       updated: 1,
+      pushed: 0,
       entities: [entityDto("e-1", "林晚"), entityDto("e-2", "陆沉")],
     });
 
@@ -178,6 +180,30 @@ describe("load：已绑定大纲装载即同步作品角色", () => {
     await useOutlineStore.getState().load("d1");
 
     expect(syncOutlineWorkCharacters).not.toHaveBeenCalled();
+  });
+
+  it("绑定新建作品后立刻同步：空作品也能拿到大纲里手建的角色", async () => {
+    vi.mocked(fetchOutlineBundle).mockImplementation(async (id: string) => bundle(id));
+    vi.mocked(bindOutlineWork).mockResolvedValueOnce("w-new");
+    vi.mocked(syncOutlineWorkCharacters).mockResolvedValueOnce({
+      inserted: 0,
+      updated: 0,
+      pushed: 2,
+      entities: [entityDto("ol-n-1", "林晚"), entityDto("ol-n-2", "陆沉")],
+    });
+
+    await useOutlineStore.getState().load("d1");
+    // 草稿装载本身不发同步 IPC，这条断言保证下面的调用只来自绑定
+    expect(syncOutlineWorkCharacters).not.toHaveBeenCalled();
+
+    const ok = await useOutlineStore.getState().bindWork("新书", null);
+
+    expect(ok).toBe(true);
+    expect(bindOutlineWork).toHaveBeenCalledWith("d1", "新书", null);
+    expect(useOutlineStore.getState().project?.workId).toBe("w-new");
+    // 绑定后必须跑一次同步：作品是空的，这一趟只做「大纲手建角色 → 作品要素」
+    expect(syncOutlineWorkCharacters).toHaveBeenCalledTimes(1);
+    expect(syncOutlineWorkCharacters).toHaveBeenCalledWith("d1");
   });
 
   it("同步失败不阻断装载：bundle 数据保留", async () => {

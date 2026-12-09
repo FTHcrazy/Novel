@@ -43,10 +43,13 @@ export type ProjectSlice = Pick<
 
 export const createProjectSlice: OutlineSlice<ProjectSlice> = (set, get) => {
   /**
-   * 作品角色要素 → 大纲实体的同步出口（绑定已有作品成功后 / 装载已绑定大纲时
-   * 各调一次）。幂等：内容没变的行不产出写入。
+   * 作品要素 ⇄ 大纲实体的同步出口（绑定作品成功后 / 装载已绑定大纲时各调一次）。
+   * 一次调用两个方向都做，幂等：内容没变的行不产出写入。
    *
-   * - 有实际写入时提示一条（新增 N · 更新 M），让「为什么大纲里多了角色」可解释；
+   * - 作品 → 大纲：作品的要素卡是事实源，镜像进大纲当出场实体；
+   * - 大纲 → 作品：把作者在大纲里手建的角色（`ol-n-*`）带进作品，绑定时
+   *   （作品可能还是空的）与之后每次装载都补一次；
+   * - 有实际写入时提示一条，让「为什么大纲里多了角色 / 作品里多了卡」可解释；
    * - 零变化静默：每次进大纲都跑，弹 toast 就是噪音；
    * - 失败静默：同步是锦上添花，大纲装载本身已经成功，不该再弹错打断作者；
    * - expectSeq 传入时（装载路径）只有最新代次能写状态，防止切换大纲后被
@@ -67,10 +70,13 @@ export const createProjectSlice: OutlineSlice<ProjectSlice> = (set, get) => {
     if (expectSeq !== undefined && expectSeq !== currentLoadSeq()) return;
     if (get().project?.id !== projectId) return;
     set({ entities: result.entities });
-    if (result.inserted + result.updated > 0) {
-      void fb().message.success(
-        `已同步作品要素：新增 ${result.inserted} · 更新 ${result.updated}`,
-      );
+    const pulled = result.inserted + result.updated;
+    const pushed = result.pushed ?? 0;
+    if (pulled > 0 || pushed > 0) {
+      const parts: string[] = [];
+      if (pulled > 0) parts.push(`同步作品要素 ${pulled} 条`);
+      if (pushed > 0) parts.push(`带进作品 ${pushed} 条`);
+      void fb().message.success(`已${parts.join(" · ")}`);
     }
   };
 
@@ -219,6 +225,9 @@ export const createProjectSlice: OutlineSlice<ProjectSlice> = (set, get) => {
     }
     set({ project: { ...project, workId } });
     void fb().message.success(`已创建《${name}》并绑定此大纲`);
+    // 新建的作品是空的：此刻同步没有「作品 → 大纲」可拉，但会把大纲里已经
+    // 写好的角色一并推成作品要素（否则同一批人要在两侧各录一遍）。
+    await syncWorkCharactersInto(project.id);
     return true;
   },
 

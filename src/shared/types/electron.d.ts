@@ -202,7 +202,7 @@ export interface NovelEntitiesDelta {
   created?: Array<{ id: string; name: string; type: string }>
   /** 被删掉（进回收站或彻底删除）的要素 id */
   deleted?: string[]
-  /** 从回收站恢复的要素本体（恢复时渲染层内存里已没有这张卡，必须带全量） */
+  /** 从回收站恢复、或大纲把手建角色首次写进本书的要素本体（接收方内存里没有这张卡，必须带全量） */
   restored?: NovelEntityDTO[]
   /** 随恢复一起回来的关联（两端任一方是恢复的那张卡） */
   links?: NovelLinkDTO[]
@@ -976,12 +976,14 @@ export interface OutlineProjectListResult {
   works: OutlineProjectDTO[]
 }
 
-/** 作品角色 → 大纲实体的同步结果（syncWorkCharacters 返回） */
+/** 作品角色 ⇄ 大纲实体的同步结果（syncWorkCharacters 返回） */
 export interface OutlineCharacterSyncResultDTO {
-  /** 本次新建的大纲实体数 */
+  /** 本次新建的大纲实体数（作品 → 大纲） */
   inserted: number
   /** 本次覆写的既有实体数（内容无变化的行不产出写入） */
   updated: number
+  /** 本次新写进作品的要素数（大纲 → 作品，手建的 ol-n-* 行） */
+  pushed: number
   /** 同步后的实体全量：渲染层直接对齐内存，不再 load 一次 */
   entities: OutlineEntityDTO[]
 }

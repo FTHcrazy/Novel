@@ -9,6 +9,11 @@ import type { OutlineCastRow, LaneInput, EventInput, EntityInput, CastPatchInput
 import { clampText, clampInt, normalizeEntityType, getProjectRow, castScopeOk } from "./outline-handlers-shared";
 import { ipcMain } from "electron";
 import { novelGet as dbGet, novelRun as dbRun, getNovelDb as getDb } from "../../novel/novel-db";
+import { OUTLINE_LOCAL_PREFIX } from "../../../src/shared/novel/outline/work-sync";
+import {
+  broadcastPushedEntities,
+  pushOutlineEntitiesToWork,
+} from "./outline-work-push";
 
 export function registerOutlineBoardHandlers(): void {
   ipcMain.handle("novel-outline-lane-save", (_event, lane: LaneInput) => {
@@ -156,14 +161,14 @@ export function registerOutlineBoardHandlers(): void {
 
   /* ── 实体（删实体 = 全部出场一起消失，单事务）────────────────── */
 
-  ipcMain.handle("novel-outline-entity-save", (_event, entity: EntityInput) => {
+  ipcMain.handle("novel-outline-entity-save", (event, entity: EntityInput) => {
     if (!entity?.id) return false;
     const existing = dbGet(
-      `SELECT e.id, e.project_id FROM novel_outline_entities e
+      `SELECT e.id, e.project_id, p.work_id AS work_id FROM novel_outline_entities e
         JOIN novel_outline_projects p ON p.id = e.project_id
         WHERE e.id = ? AND p.deleted_at IS NULL`,
       [entity.id],
-    ) as { id: string; project_id: string } | undefined;
+    ) as { id: string; project_id: string; work_id: string | null } | undefined;
     const now = Date.now();
     const type = normalizeEntityType(entity.type);
     const name = clampText(entity.name, 40);
@@ -175,16 +180,26 @@ export function registerOutlineBoardHandlers(): void {
         "UPDATE novel_outline_entities SET type = ?, name = ?, aliases = ?, body = ?, color_slot = ?, updated_at = ? WHERE id = ?",
         [type, name, aliases, body, colorSlot, now, entity.id],
       );
+      // 手建要素的每次改写都镜像进作品（改名 / 改简介要立刻可见，不能等下次装载）。
+      // 只处理 ol-n-*：镜像实体的 id 就是作品 id，反过来推会把作品旧值写回去。
+      if (entity.id.startsWith(OUTLINE_LOCAL_PREFIX)) {
+        broadcastPushedEntities(event.sender, existing.work_id, pushOutlineEntitiesToWork(existing.project_id, entity.id));
+      }
       return true;
     }
     const projectId = (entity as EntityInput & { projectId?: string }).projectId ?? "";
-    if (!getProjectRow(projectId)) return false;
+    const projectRow = getProjectRow(projectId);
+    if (!projectRow) return false;
     dbRun(
       `INSERT INTO novel_outline_entities
         (id, project_id, type, name, aliases, body, color_slot, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [entity.id, projectId, type, name, aliases, body, colorSlot, now, now],
     );
+    // 新建同样即时镜像（作品为空时也照写：绑定新书后第一个角色就能落进作品）
+    if (entity.id.startsWith(OUTLINE_LOCAL_PREFIX)) {
+      broadcastPushedEntities(event.sender, projectRow.work_id, pushOutlineEntitiesToWork(projectId, entity.id));
+    }
     return true;
   });
 

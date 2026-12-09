@@ -515,7 +515,21 @@ CREATE INDEX IF NOT EXISTS idx_chapters_outline_event ON novel_chapters(outline_
 | 语义 | 镜像式幂等 upsert：作品侧有大纲侧无 → 新建（colorSlot 留默认）；两边都有 → 以作品为事实源覆写 name/aliases/body，仅保留大纲侧 colorSlot；内容没变不写库；**大纲侧多出来的实体不删**（手建 ol-n-* / 已删角色的存档都保留） |
 | 提示 | 有实际写入时 toast「已同步作品要素：新增 N · 更新 M」；零变化静默；失败静默（不阻断装载） |
 | 反查 | 作品右栏删除要素前经 `novel-outline-entity-cast-refs` 反查：被大纲事件引用 / 大纲还有镜像实体时，确认框点明「大纲那份不会跟着删，但不再与作品同步」 |
-| IPC | `novel-outline-sync-work-characters(projectId)` → { inserted, updated, entities 全量 }；`novel-outline-entity-cast-refs(entityId)` → { events, casts, linked } |
+| IPC | `novel-outline-sync-work-characters(projectId)` → { inserted, updated, pushed, entities 全量 }；`novel-outline-entity-cast-refs(entityId)` → { events, casts, linked } |
+
+**反向补足：大纲手建要素 → 作品（v1.4.3）**
+
+作者常常先在大纲里把人名、别名、一句话简介写好，绑定时不应再去作品侧重录一遍。
+
+| 项 | 规则 |
+|---|---|
+| 来源判据 | 只推 id 以 `ol-n-` 开头的手建实体；镜像实体（id 即作品 id）**不推**，否则会把作品旧值写回去，形成两侧互相覆盖 |
+| 字段映射 | name → name、aliases（逗号 / 顿号拆分并去重）→ 作品 aliases 数组、body → summary；content 留空，fields 置 `{}` |
+| 类型映射 | `char→character` / `place→location` / `force→faction` / `item→item`；**clue 无对应槽位，不推** |
+| 时机 | ① 绑定作品成功后（`bindWork` 新建的空作品同样写入）；② 每次 `entity-save`（新建 / 改名 / 改简介）推这一条；③ 每次装载已绑定大纲时全量补一遍（幂等） |
+| 语义 | 幂等 upsert：作品侧没有该 id → 新建（sort 接在末尾）；有 → 覆盖 name/type/aliases/summary；**作品侧已进回收站则跳过，不替作者复活**；只增不删，大纲删角色不联动删作品 |
+| 提示 | 推了 N 条时 toast「已… · 带进作品 N 条」；零变化静默；失败静默（不阻断保存） |
+| 不合并 | 不按同名去重：同名可能是两个人物，静默合并要改 casts 引用，代价远大于收益 |
 
 ## 九、状态设计（v7.0 增量）
 

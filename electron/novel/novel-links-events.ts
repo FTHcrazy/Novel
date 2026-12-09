@@ -90,8 +90,8 @@ export interface RestoredEntityRow {
  * `novel_entities` 变更广播（AI 批量建卡 / 删除进回收站 / 从回收站恢复共用）。
  *
  * 与 links 同一套约定：**只填增量、接收方按 id 幂等合并、一律排除发送者**。
- * 三个生产者（批量建卡、删除、恢复）走同一条通道，避免「删除广播了、恢复没广播」
- * 这种只在特定入口复现的半边失效。
+ * 四个生产者（批量建卡、删除、恢复、大纲推送手建角色）走同一条通道，避免
+ * 「删除广播了、恢复没广播」这种只在特定入口复现的半边失效。
  *
  * `restored` 必须带完整要素本体：恢复时主窗口的内存里已经没有这张卡，
  * 只给 id 无从重建（没有「按 id 取要素」的通道）。
@@ -115,7 +115,10 @@ export interface EntitiesDelta {
   created?: Array<{ id: string; name: string; type: string }>;
   /** 被删掉（进回收站或彻底删除）的要素 id */
   deleted?: string[];
-  /** 从回收站恢复的要素本体与它的关联 */
+  /**
+   * 完整要素本体：从回收站恢复，或大纲把作者手建的角色首次写进这本作品。
+   * 两种情况接收方内存里都没有这张卡，只给 id 无从重建（没有「按 id 取要素」的通道）。
+   */
   restored?: RestoredEntityRow[];
   links?: LinkDeltaRow[];
 }
