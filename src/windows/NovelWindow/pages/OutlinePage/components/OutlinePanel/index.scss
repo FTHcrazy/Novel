@@ -607,33 +607,95 @@
   }
 }
 
+/* ── 底部快捷键条 ──
+   320px 宽只放得下 4 组，第 5 组起进「?」浮层（.ol-keyhelp）。
+   键帽走轻量样式：浅底、无边框、16px 高 —— 带 1px 描边的盒子在 12px 字下太重。 */
 .ol-panel__foot {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 14px;
+  padding: 6px 6px 6px 14px;
   border-top: 1px solid var(--app-border);
   font-size: 12px;
+  line-height: 18px;
   color: var(--app-text-muted);
-  white-space: nowrap;
+}
+
+.ol-panel__foot-keys {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   overflow: hidden;
 }
 
+/* 单组：键帽 + 动作名绑在一起，不会被拆开 */
+.ol-kbd-item {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
 .ol-kbd {
-  height: 18px;
-  padding: 0 5px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: 4px;
   font-size: 12px;
+  line-height: 16px;
   background: var(--app-surface-alt);
-  border: 1px solid var(--app-border);
   color: var(--app-text-secondary);
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  margin-left: 6px;
+}
 
-  &:first-child {
-    margin-left: 0;
+/* 「?」入口：极轻的行尾图标，hover 才上底色。
+   type="text" 的按钮 antd 走 --ant-button-text-*，default 那套不生效，
+   两套都声明（reset 只清了 default 系列）；纯图标按钮必须自己补居中 */
+.ol-panel__foot-more.ant-btn {
+  @include widget.ant-button-reset;
+  --ant-control-height: 20px;
+  --ant-button-content-font-size: 12px;
+  --ant-border-radius: 4px;
+  --ant-button-default-color: var(--app-text-muted);
+  --ant-button-default-hover-color: var(--app-text);
+  --ant-button-default-active-color: var(--app-text);
+  --ant-button-default-hover-bg: var(--app-surface-hover);
+  --ant-button-default-active-bg: var(--app-surface-hover);
+  --ant-button-text-color: var(--app-text-muted);
+  --ant-button-text-hover-color: var(--app-text);
+  --ant-button-text-active-color: var(--app-text);
+  --ant-button-text-hover-bg: var(--app-surface-hover);
+  --ant-button-text-active-bg: var(--app-surface-hover);
+
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  margin-left: auto;
+}
+
+/* 浮层：标签左、键帽右，键帽右缘对齐成一列 */
+.ol-keyhelp {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 6px 20px;
+  font-size: 12px;
+  color: var(--app-text-secondary);
+
+  /* 键帽不跟着网格列拉宽（否则 N 的键帽和 Ctrl+Shift+L 一样宽，像输入框）：
+     宽度随内容，靠右对齐成一条线 */
+  .ol-kbd {
+    justify-self: end;
   }
+}
+
+.ol-keyhelp__label {
+  white-space: nowrap;
 }

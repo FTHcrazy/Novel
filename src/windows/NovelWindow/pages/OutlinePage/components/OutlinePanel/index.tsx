@@ -11,13 +11,14 @@
  * 输入提交（§15）：本地态 + 300ms 防抖落库，切事件 / 卸载 / 失焦立即 flush。
  * 早期只在 blur 提交，程序化切视图（Esc、快捷键返回）不触发 blur，直接丢字。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Input, Select, Switch } from "antd";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { App, Button, Input, Popover, Select, Switch } from "antd";
 import {
   CloseOutlined,
   DeleteOutlined,
   LeftOutlined,
   PlusOutlined,
+  QuestionCircleOutlined,
   RightOutlined,
   ScanOutlined,
 } from "@ant-design/icons";
@@ -28,6 +29,26 @@ import CastPicker, { EntityAvatar } from "../CastPicker";
 import "./index.scss";
 
 type PanelTab = "event" | "cast";
+
+/**
+ * 底栏高频快捷键：320px 宽放不下 5 组（「Ctrl+Shift+L 整理」约 106px），
+ * 所以底栏只留最常用的 4 组，其余进「?」浮层 —— 两行或裁掉末项都难看。
+ */
+const FOOT_KEYS: { k: string; label: string }[] = [
+  { k: "N", label: "新建" },
+  { k: "Del", label: "删除" },
+  { k: "Ctrl+Z", label: "撤销" },
+  { k: "方向键", label: "移格" },
+];
+
+/** 完整快捷键表（＝底栏那 4 组 + 其余），浮层里「标签左 / 键帽右」对齐成一列 */
+const FOOT_HELP: { k: string; label: string }[] = [
+  ...FOOT_KEYS,
+  { k: "Ctrl+Shift+L", label: "一键整理" },
+  { k: "Ctrl+F", label: "检索" },
+  { k: "Enter", label: "编辑正文" },
+  { k: "Esc", label: "取消待选 / 拖拽" },
+];
 
 /** 防抖提交字段（本地态 + 300ms 防抖 + 卸载 flush，避免每击键进撤销栈） */
 function CommitField({
@@ -728,11 +749,36 @@ export default function OutlinePanel() {
       </div>
 
       <div className="ol-panel__foot">
-        <span className="ol-kbd">N</span> 新建
-        <span className="ol-kbd">Del</span> 删除
-        <span className="ol-kbd">Ctrl+Z</span> 撤销
-        <span className="ol-kbd">方向键</span> 移格
-        <span className="ol-kbd">Ctrl+Shift+L</span> 整理
+        <div className="ol-panel__foot-keys">
+          {FOOT_KEYS.map((item) => (
+            <span className="ol-kbd-item" key={item.k}>
+              <span className="ol-kbd">{item.k}</span>
+              {item.label}
+            </span>
+          ))}
+        </div>
+        <Popover
+          placement="topRight"
+          trigger="click"
+          title="快捷键"
+          content={
+            <div className="ol-keyhelp">
+              {FOOT_HELP.map((item) => (
+                <Fragment key={item.k}>
+                  <span className="ol-keyhelp__label">{item.label}</span>
+                  <span className="ol-kbd">{item.k}</span>
+                </Fragment>
+              ))}
+            </div>
+          }
+        >
+          <Button
+            type="text"
+            className="ol-panel__foot-more"
+            icon={<QuestionCircleOutlined />}
+            aria-label="全部快捷键"
+          />
+        </Popover>
       </div>
     </aside>
   );
