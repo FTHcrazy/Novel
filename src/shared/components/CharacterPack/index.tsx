@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { Button } from "antd";
 import HelpCenter from "@/shared/components/HelpCenter";
@@ -125,7 +125,22 @@ export default function CharacterPackHost({
   onClose,
 }: CharacterPackHostProps) {
   const api = usePackPanel({ workId, chapterId, open: true, onClose });
-  const { ref: bodyRef, width: contentWidth } = useElementWidth<HTMLDivElement>();
+  const { ref: setBodyNode, width: contentWidth } =
+    useElementWidth<HTMLDivElement>();
+  /*
+   * 滚动定位要拿**当前** body 的真实 DOM 节点改 scrollTop，而档位测量把
+   * node 提升成了 state（切形态换元素时触发重测）。state 值按 immutability
+   * 约定不许直接改，所以这里用 callback ref 把同一个节点同步进 RefObject：
+   * 测量走 state、DOM 操作走 ref，两条路指向同一节点。
+   */
+  const bodyElRef = useRef<HTMLDivElement | null>(null);
+  const attachBody = useCallback(
+    (node: HTMLDivElement | null) => {
+      bodyElRef.current = node;
+      setBodyNode(node);
+    },
+    [setBodyNode],
+  );
   /** 帮助中心开合（L3 常驻入口）：行囊窗口没有 Tour，故不传 onReplayGuide */
   const [helpOpen, setHelpOpen] = useState(false);
   /** 看板 C 区「展开全部」（UI-01）：只影响看板展示条数，不改任何数据 */
@@ -246,7 +261,7 @@ export default function CharacterPackHost({
    * 目标已完整可见时 `moduleScrollDelta` 返回 `null`，这里一像素都不动。
    */
   const scrollToModule = (key: PackModuleKey) => {
-    const body = bodyRef.current;
+    const body = bodyElRef.current;
     if (!body) return;
     const node = body.querySelector<HTMLElement>(`[data-pack-module="${key}"]`);
     if (!node) return;
@@ -362,7 +377,7 @@ export default function CharacterPackHost({
         进阶 = 现有分区仪表盘（功能与入口零改动，顶部加一条形态切换带）。
       */}
       {packMode === "quickcard" ? (
-        <div className="cpk__body cpk__body--ledger" ref={bodyRef}>
+        <div className="cpk__body cpk__body--ledger" ref={attachBody}>
           {api.loading ? (
             <div className="cpk__loading">
               <span className="cpk__spinner" />
@@ -411,7 +426,7 @@ export default function CharacterPackHost({
 
       <div
         className={`cpk__body cpk__body--${tier}`}
-        ref={bodyRef}
+        ref={attachBody}
         data-tier={tier}
       >
         {api.loading ? (

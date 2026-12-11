@@ -100,12 +100,36 @@ export interface LaunchOptions {
    * 但要接受该环境下会重新变慢 —— 先确认这类用例在本机跑得动。
    */
   software?: boolean;
+  /**
+   * 复用已有的 user-data 目录（重启验证用）：传了就**跳过** `mkdtemp`，
+   * 也跳过 auth.db / novel.db 的预置写入 —— 目录里本来就该有上一轮的全部数据。
+   *
+   * 只有 `relaunchApp` 用这条路径。它的存在是为了证明「设置 / 数据在关进程
+   * 重开之后仍然生效」，而 `mkdtemp` 每轮一个新目录恰好把这件事测没了。
+   */
+  userDataDir?: string;
+  /**
+   * 把新进程的渲染层信号并入既有集合（重启后仍能收集 pageerror）。
+   *
+   * 不传 = 新建一份（现有语义）；传了 = 续接同一份，两条进程的异常同池可见。
+   */
+  signals?: RendererSignals;
 }
 
 /** 启动上下文：一次应用启动的全部句柄，fixture 与用例都从它派生 */
 export interface LaunchContext {
+  /** ⚠️ relaunchApp 会把它改指**新进程**，夹具 teardown 因此收的是最后一个进程 */
   app: ElectronApplication;
   userDataDir: string;
+  /** 本次启动用的账号（relaunchApp 沿用它重新确认登录） */
+  email: string;
+  signals: RendererSignals;
+}
+
+/** 重启后的三件套（形状与 fixture 的 app / novel / signals 一致，便于平替） */
+export interface RelaunchedApp {
+  app: ElectronApplication;
+  novel: Page;
   signals: RendererSignals;
 }
 
@@ -192,13 +216,23 @@ function preparePage(page: Page, signals?: RendererSignals): void {
 }
 
 /** 把预处理挂到所有现存与未来的窗口上（窗口创建即挂，尽量早于首屏） */
-function attachSignals(app: ElectronApplication): RendererSignals {
-  const signals: RendererSignals = { uncaught: [], consoleErrors: [] };
+function attachSignals(
+  app: ElectronApplication,
+  target?: RendererSignals,
+): RendererSignals {
+  // 传了 target 就续接同一份：重启后新旧进程的异常落在同一个池子里，
+  // 否则夹具 teardown 只看得到最后一个进程，前面那段的崩溃会被静默吞掉
+  const signals: RendererSignals = target ?? { uncaught: [], consoleErrors: [] };
   const prepare = (page: Page): void => preparePage(page, signals);
 
   for (const page of app.windows()) prepare(page);
   app.on("window", prepare);
   return signals;
+}
+
+/** 给「等进程退出」这类必须有上界的等待用（夹具内唯一的定时器用法，不是测试里的 sleep） */
+function raceTimeout(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -211,12 +245,25 @@ function attachSignals(app: ElectronApplication): RendererSignals {
 export async function launchApp(
   options: LaunchOptions = {},
 ): Promise<LaunchContext> {
-  const { seedUser = true, email = E2E_EMAIL, software = true } = options;
+  const {
+    seedUser = true,
+    email = E2E_EMAIL,
+    software = true,
+    userDataDir: reuseDir,
+    signals: reuseSignals,
+  } = options;
 
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "novel-e2e-"));
-  if (seedUser) seedAuthDb(userDataDir, email);
-  // 引导状态必须在启动前落库（详见 markGuideDone 的注释：与主窗口抢时序必输）
-  markGuideDone(userDataDir, email);
+  /*
+   * 复用目录 = 重启路径：目录里已经有 auth.db / novel.db / backups，
+   * 再跑一遍 mkdtemp 会换目录，再 seed 一遍则是多余的写。
+   * 不传时行为与改造前**逐字一致**（mkdtemp + 预置引导状态）。
+   */
+  const userDataDir = reuseDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "novel-e2e-"));
+  if (!reuseDir) {
+    if (seedUser) seedAuthDb(userDataDir, email);
+    // 引导状态必须在启动前落库（详见 markGuideDone 的注释：与主窗口抢时序必输）
+    markGuideDone(userDataDir, email);
+  }
 
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -258,7 +305,7 @@ export async function launchApp(
     );
   }
 
-  return { app, userDataDir, signals: attachSignals(app) };
+  return { app, userDataDir, email, signals: attachSignals(app, reuseSignals) };
 }
 
 /**
@@ -320,22 +367,19 @@ export async function confirmCachedUserLogin(
 }
 
 /**
- * 预置 novel.db 的 `novel_config`（引导状态等）。
+ * 该账号的库目录（`user.db` / `novel.db` / `backups/` 都在这层下面）。
  *
- * 为什么必须在**启动前**写库，而不能等窗口起来用 IPC 写：
- * 主进程在有缓存用户时会 `createLoginWindow()` + `ensurePrimaryWindow()` **同时**
- * 预创建主窗口，主窗口一挂载就去读引导状态。用 IPC 写等于和它抢时序 ——
- * 抢输的那一半用例会带着 antd Tour 遮罩（一层 `pointer-events: auto` 的 SVG rect）
- * 跑完全程，表现为「元素可见但点不动」，随机超时。
+ * 目录名规则来自 `core/db.ts` 的 `getUserDataDir()`：
+ * `<安全前缀>-<sha256(小写 email) 前 16 位>`。
  *
- * 目录名规则来自 `core/db.ts` 的 `getUserDataDir()`：`<安全前缀>-<sha256(小写 email) 前 16 位>`。
- * 这里复刻同一规则（改规则时两处必须同步，否则数据会落进另一个目录）。
+ * **只在 `userDataDirSegment` 里实现一次**，`seedNovelConfig` 与用例共用它 ——
+ * 两处各写一遍的问题不是「麻烦」，是规则一改就漂移：夹具把引导状态写进 A 目录、
+ * 应用去 B 目录读，症状是「引导每次都弹出来挡住点击」，与规则本身毫无关系。
  */
-function seedNovelConfig(
+export function novelUserDataDir(
   userDataDir: string,
-  email: string,
-  entries: Record<string, string>,
-): void {
+  email: string = E2E_EMAIL,
+): string {
   const normalized = email.trim().toLowerCase();
   const safePrefix = normalized
     .replace(/[^a-z0-9._-]/g, "_")
@@ -347,8 +391,24 @@ function seedNovelConfig(
     .update(normalized)
     .digest("hex")
     .slice(0, 16);
+  return path.join(userDataDir, "user-data", `${safePrefix || "user"}-${emailHash}`);
+}
 
-  const userDir = path.join(userDataDir, "user-data", `${safePrefix || "user"}-${emailHash}`);
+/**
+ * 预置 novel.db 的 `novel_config`（引导状态等）。
+ *
+ * 为什么必须在**启动前**写库，而不能等窗口起来用 IPC 写：
+ * 主进程在有缓存用户时会 `createLoginWindow()` + `ensurePrimaryWindow()` **同时**
+ * 预创建主窗口，主窗口一挂载就去读引导状态。用 IPC 写等于和它抢时序 ——
+ * 抢输的那一半用例会带着 antd Tour 遮罩（一层 `pointer-events: auto` 的 SVG rect）
+ * 跑完全程，表现为「元素可见但点不动」，随机超时。
+ */
+function seedNovelConfig(
+  userDataDir: string,
+  email: string,
+  entries: Record<string, string>,
+): void {
+  const userDir = novelUserDataDir(userDataDir, email);
   fs.mkdirSync(userDir, { recursive: true });
 
   const db = new Database(path.join(userDir, "novel.db"));
@@ -444,10 +504,7 @@ export async function disposeApp(
       electronApp.exit(0);
     })
     .catch(() => undefined);
-  await Promise.race([
-    app.close().catch(() => undefined),
-    new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
-  ]);
+  await Promise.race([app.close().catch(() => undefined), raceTimeout(5_000)]);
 
   if (!keepUserData) {
     fs.rmSync(userDataDir, {
@@ -457,6 +514,45 @@ export async function disposeApp(
       retryDelay: 200,
     });
   }
+}
+
+/**
+ * 重启：退出当前进程（**不删目录**）→ 同目录重开 → 走完登录确认 → 返回新句柄。
+ *
+ * 为什么必须走这条路径才能验「重启后仍生效」：夹具每条用例 `mkdtemp` 一个
+ * user-data 目录，「关掉再打开」如果换了目录，验的其实是「新用户第一次启动」，
+ * 持久化闭环一点都没被覆盖（§6 第 6 条）。
+ *
+ * 三个不可省的细节：
+ * 1. **不删目录**：`disposeApp` 会 `rmSync`，这里只 `app.exit(0)`；
+ * 2. **把 `ctx.app` 改指新进程**：夹具 teardown 的 `disposeApp(context)` 收的是
+ *    `context.app`。不改的话旧句柄早已退出、新进程无人回收 —— 留下孤儿进程，
+ *    还会在用例结束时提前删掉目录；
+ * 3. **signals 续接同一份**：新旧进程的 pageerror 落进同一个池子，回归信号不丢。
+ */
+export async function relaunchApp(ctx: LaunchContext): Promise<RelaunchedApp> {
+  const previous = ctx.app;
+
+  // exit(0) 走的是和托盘退出同一条收尾路径（不弹关窗确认、不等备份）
+  await previous.evaluate(({ app: electronApp }) => {
+    electronApp.exit(0);
+  }).catch(() => undefined);
+  // 必须真等到进程退出再开新进程：单实例锁按 user-data 目录建立，
+  // 旧进程还持有锁时新进程会直接被 requestSingleInstanceLock 挡回去
+  await Promise.race([previous.close().catch(() => undefined), raceTimeout(10_000)]);
+
+  const next = await launchApp({
+    userDataDir: ctx.userDataDir,
+    signals: ctx.signals,
+  });
+  // teardown 收最后一个进程（见上文细节 2）
+  ctx.app = next.app;
+
+  const loginPage = await waitForWindow(next.app, "login");
+  await confirmCachedUserLogin(loginPage, ctx.email);
+  const novel = await waitForWindow(next.app, "novel");
+
+  return { app: next.app, novel, signals: next.signals };
 }
 
 /**

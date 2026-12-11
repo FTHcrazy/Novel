@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * 观察某个元素的**内容宽度**，返回实时像素值（未观测到之前返回 0）。
@@ -15,18 +15,24 @@ import { useEffect, useRef, useState } from "react";
  * 用 `contentRect.width`（不含 padding/border）而不是 `offsetWidth`：
  * 断点判据是「装得下多少内容」，padding 属于容器自己的呼吸空间。
  *
+ * ref 是 **callback ref**（node 提升成 state）：行囊有台账 / 进阶双形态，
+ * 切形态会把 body 整只换掉 —— 固定的 `ref.current` + 空依赖 effect 会把
+ * observer 留在已卸载的旧节点上，`width` 冻结在切形态前那一拍（E2E
+ * 45-squeeze 实测：进阶 708px 宽仍判窄档，之后拉窗口档位永不更新）。
+ * node 进依赖后，元素一换就量一次并重连 observer。
+ *
  * jsdom 不实现 ResizeObserver：那时返回 0，调用方按 0 走最保守的窄档，
  * 不会误判成宽档去排双栏。这是有意的降级方向。
  */
 export function useElementWidth<T extends HTMLElement>(): {
-  ref: React.RefObject<T | null>;
+  ref: (node: T | null) => void;
+  node: T | null;
   width: number;
 } {
-  const ref = useRef<T | null>(null);
+  const [node, setNode] = useState<T | null>(null);
   const [width, setWidth] = useState(0);
 
   useEffect(() => {
-    const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return undefined;
 
     // 先同步量一次：ResizeObserver 的首次回调要等下一帧，
@@ -41,7 +47,7 @@ export function useElementWidth<T extends HTMLElement>(): {
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [node]);
 
-  return { ref, width };
+  return { ref: setNode, node, width };
 }

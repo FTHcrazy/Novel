@@ -751,7 +751,9 @@ pnpm typecheck:e2e          # e2e/ 独立 tsconfig（不进 tsc -b）
 
 **选择器契约**：只允许 `getByRole` / `getByTestId` / `getByPlaceholder`。**禁止** `.ant-*`、`nth-child`、`text=` 定位（antd 内部结构与样式重构会静默改变它们）。
 
-**启动夹具已解决的十一个坑**（`e2e/fixtures/electron-app.ts`，别绕过它自己写 launch）：
+**当前场景注册表**（`e2e/scenarios.ts`，34 条已实现）：启动与登录 3 / 编辑器 11 / 书架 3 / 数据安全 6 / 关系图 2 / 设置 1 / 行囊 2 / 大纲 2 / 全局设定 1 / 导入 1 / 快照 1 / 彻底删除 1。`PLANNED_SCENARIOS` 已清零；地图窗口因功能未完全开发，**当前不纳入 E2E**（`ScenarioArea` 仍保留该字面量，功能完善后再登记）。**造数据 helper** 在 `e2e/helpers/work.ts`（建书、回读 bundle、造实体、批量章节），编辑器交互在 `e2e/helpers/editor.ts`，布局挤压口径在 `e2e/helpers/layout.ts`；判定仍一律落在 UI 或数据库回读。
+
+**启动夹具已解决的十三个坑**（`e2e/fixtures/electron-app.ts`，别绕过它自己写 launch）：
 
 | 坑 | 处理 |
 |---|---|
@@ -766,12 +768,20 @@ pnpm typecheck:e2e          # e2e/ 独立 tsconfig（不进 tsc -b）
 | 右栏面板默认折叠 | `.nv-panel.is-collapsed` 宽度为 0，header 里的按钮还在 DOM 里但被编辑器标题压住，点击永远超时。面板头入口（工具 / 要素 / 收起）用之前先点 `title="展开面板"` 的按钮 |
 | 关系图窗口首开拿不到上下文（已修，留作教训） | 新建窗口先跑一版 **about:blank**，preload 在那一版里也会执行一次：它把待投递队列取走了，而回包随文档销毁一起丢失，真正装载 `app://` 文档后的那次 drain 只能拿到空数组 → 界面永远停在「正在等待作品上下文…」。现在三层兜住：主进程只回答真实文档的 drain（`getURL()` 空 / `about:` 时**不取队列**）、preload 在一次性文档里不拉、渲染层挂载后 `windowAPI.requestPending()` 再要一次。**别再让 preload 在文档还没确定时就去取队列** |
 | 造的要素主窗口看不见 | `novel-entity-save` **不广播**要素变更（它是编辑器内的单次落库）。更要紧的是编辑器**常驻挂载**：「返回书架 → 再打开同一本书」不会重拉 bundle（这正是恢复流程必须广播 `novel-data-replaced` 的原因）。要验证主窗口侧的要素/关联计数，只能整体 `novel.reload()` 后重新进书 |
+| 小窗口里下拉浮层点不到 | antd 菜单 / Popover 在 900×680 这类窗口里会溢出视口（行囊藏在顶栏「⋯」下拉、主题项在 `placement="left"` 的 Popover 里），Playwright 判 `outside of viewport`，连 `force: true` 都点不到。两条出路：跨窗口投递类**从渲染层 send 同一条 IPC**（行囊 `pack-window-open`，入口点击由 jsdom 的 NovelTopBar 测试覆盖）；UI 触发类用 `focus()` + 键盘 `Enter`（主题项），focus 不检查 viewport、仍走按钮原生 click |
+| 导入书名从哪来 | TXT 导入**没有命名弹框** —— 书名取文件名去扩展名（见 `useBookImport`）。打桩 `stubFileDialogs(app,{openPath})` 指向真实 TXT 后，点「导入书籍」直接等完成提示即可；书架上「导入书籍」有两处（顶栏 + 空态卡），用 `getByLabel("导入书籍")` 精确定位顶栏那颗 |
 
 另有一处动效处理：夹具对所有窗口 `emulateMedia({ reducedMotion: "reduce" })` 并注入 `animation/transition-duration: 0.01ms`。**必须用 `0.01ms` 而不是 `none`** —— antd 的 CSSMotion 靠 `transitionend` 卸载，写 `none` 会让 Modal 关不掉、遮罩一直拦点击（本项目 `motion.scss` 的 `reduced-motion` mixin 也是这个写法）。
 
 **取证约定**：配置里的 reporter 固定写 `e2e/.artifacts/last-run.json`（失败用例 + 错误栈 + 附件路径，AI 直接读，不用翻 HTML）。但 **命令行传 `--reporter=line` 会覆盖整个 reporter 配置**，JSON 不会更新 —— 排查时若发现文件时间戳停在更早，先确认自己是不是用了这个参数，别拿旧报告下结论。
 
 **新断言要过一次「变异验证」**：断言写出来就绿，不代表它有牙。落地一条旅程后，人为把被测的那行关键实现改坏（或停用），确认旅程**真的会红**、且红在预期的断言上，再改回来。备份旅程就是这么验的：停掉 `PRAGMA wal_checkpoint(TRUNCATE)` 后，恢复出来的库**一部作品都没有**（整场会话的写入还压在 WAL 里）——「少了最后几章」这个只存在于注释里的风险，从此有测试盯着。
+
+**小屏 / 布局挤压回归走真缩窗**（`e2e/helpers/window.ts` 的 `resizeWindow`）：媒体查询 / 容器查询响应**真实布局宽度**，jsdom 永远命中同一档、Playwright 的 `setViewportSize` 对 Electron 无效，只有 `win.setSize` 能触发降档。断言口径是「降档后动作仍可达 + 文档无横向滚动条」，不是逐像素比对设计稿；布局收敛靠 `expect.poll` 吸收，不许 sleep。P0 挤压面见 `e2e/specs/45-squeeze.spec.ts`；大纲工具栏档位、关系图 720 下限见 `46-squeeze-other-windows.spec.ts`；超长文本与回收站行降档见 `48-squeeze-longtext.spec.ts`。注意主窗 `minWidth: 960`，大纲 920/860 两档在产品可达状态不可命中，用例只断言「三档命中 + 两档未命中」。
+
+行囊挤压用例顺手抓出一个真实缺陷（v1.4.4 修）：`useElementWidth` 曾用 RefObject + 空依赖 effect，行囊**台账/进阶双形态切换**会把 body 整只换掉，ResizeObserver 留在已卸载的旧节点上 → 档位冻结在切形态前那一拍（进阶 708px 宽仍判窄档，之后拉窗口永不更新）。教训：**「测量 hook + 会替换的宿主元素」必须用 callback ref 把 node 提升成 state**，元素一换就重测重连；只测值不变的 hook 才能空依赖。同类「元素会被 React 条件分支替换」的观察器都要警惕这一手。
+
+另外两个挤压面特有的坑：① 行囊窗口的 **Esc 语义是关窗**（分层 Esc 链，没弹窗开着就 `requestClose`）——E2E 里收 antd Dropdown 要再点一次触发钮 toggle，不能按 Escape；② 行囊是双形态（台账 = 记账界面无 PackHeader，进阶 = 仪表盘），compact/档位只作用于进阶形态，宽档的代表动作是点「进阶」radio 让 FR-11 联动展开 720，别硬 `setSize(880)`（`maxWidth = min(880, 工作区一半)` 在窄屏机器会被夹住）。
 
 **已知约束**：`app.requestSingleInstanceLock()` 按 user-data 目录加锁 → 配置固定 `workers: 1`（并行需按域拆独立 user-data 并实测稳定性）；Electron 无真无头，CI 需 Windows runner 或 Linux + `xvfb-run`；Playwright 的 `video` 选项对 Electron 无效，现场取证靠 `trace` + 失败截图 + 失败时保留的 user-data 目录。
 
